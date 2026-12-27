@@ -114,27 +114,35 @@ function attack(a,dialogue){const foes=alive(a.team==='blue'?'red':'blue');if(!f
 async function generateDialogue(a){if(!llmEngine||llmBusy)return;llmBusy=true;try{const roster=agents.filter(x=>x.alive).map(x=>x.name+' ('+x.team+') HP'+x.hp).join(', '),recent=chats.slice(0,3).map(x=>x.name+': '+x.msg).join('\n');const r=await llmEngine.chat.completions.create({messages:[{role:'system',content:'Write 2 or 3 short playful lines of dialogue for characters in a math-line strategy game. Include a reply or teammate reaction. Keep it friendly, nonviolent, and concise. Return only JSON: {"dialogue":[{"speaker":"name","message":"line"}]}.'},{role:'user',content:'Living roster: '+roster+'\nRecent conversation:\n'+recent+'\nContinue the conversation.'}],temperature:.8,max_tokens:72});const raw=r.choices?.[0]?.message?.content||'',m=raw.match(/\{[\s\S]*\}/);if(m){const o=JSON.parse(m[0]);const lines=(o.dialogue||[]).map(d=>({speaker:agents.find(x=>x.alive&&x.name.toLowerCase()===String(d.speaker).toLowerCase()),message:String(d.message||'').slice(0,120)})).filter(d=>d.speaker);llmQueue.push(...lines.slice(0,3));llmQueue=llmQueue.slice(-6);}}catch(e){$('llmStatus').textContent='LLM ready · using fallback lines';}finally{llmBusy=false;}}
 async function loadLocalLLM(){if(llmEngine||llmLoading)return;llmLoading=true;$('loadLLM').disabled=true;$('llmStatus').textContent='LLM: loading Qwen 0.5B… pause battle for best results';try{if(!navigator.gpu)throw Error('WebGPU is unavailable in this browser.');const mod=await import('https://esm.run/@mlc-ai/web-llm');llmEngine=await mod.CreateMLCEngine('Qwen2.5-0.5B-Instruct-q4f16_1-MLC',{initProgressCallback:p=>$('llmStatus').textContent='LLM: '+(p.text||'loading…')});$('llmStatus').textContent='LLM ready · unloads automatically before battle';$('loadLLM').textContent='LLM loaded';}catch(e){$('llmStatus').textContent='LLM unavailable: '+e.message;$('loadLLM').disabled=false;log('Local LLM could not load: '+e.message);}finally{llmLoading=false;}}
 function stepCore(){if(winner||!running&&tickBusy)return;if(tickBusy)return;tickBusy=true;try{turn++;agents.forEach(a=>{if(a.cool>0)a.cool--;});const a=nextActor();if(a){nextIndex=(agents.indexOf(a)+1)%agents.length;const cached=llmQueue.splice(0,3);attack(a,cached);llmAttackCount++;/* LLM inference is intentionally kept out of live battles. WebGPU inference can starve rendering on phones. */}const b=alive('blue').length,r=alive('red').length;if(!b||!r){winner=b?'BLUE':'RED';running=false;clearInterval(timer);$('start').textContent='▶ Start battle';$('status').textContent='🏆 '+winner+' TEAM WINS';log(winner+' team wins!');}update();draw();}finally{tickBusy=false;}}
-function resolve(p){if(p.done)return;p.done=true;if(!p.target.alive)return;if(p.parried){dodges++;speak(p.target,'Parried! I rewrote your equation and sent it off course.');log(p.target.name+' PARRIED '+p.from.name+'’s line by changing its remaining function.');shots.push({x:p.target.x,y:p.target.y,kind:'dodge',life:28});}else{p.target.hp--;hits++;speak(p.from,'Direct hit! The math checks out.');speak(p.target,'Lucky shot. I am still in this.');log(p.target.name+' was hit · '+p.target.hp+' health left.');shots.push({x:p.target.x,y:p.target.y,kind:'hit',life:32});if(p.target.hp<=0){p.target.alive=false;log(p.target.name+' eliminated.');}}}
+function resolve(p){if(p.done)return;p.done=true;if(!p.target.alive)return;if(p.returned){p.target.hp--;hits++;speak(p.from,'Returned to sender! Your own line found you.');speak(p.target,'That was my own equation coming back?!');log(p.target.name+' was hit by a parried line sent back by '+p.from.name+' · '+p.target.hp+' health left.');shots.push({x:p.target.x,y:p.target.y,kind:'hit',life:32});if(p.target.hp<=0){p.target.alive=false;log(p.target.name+' eliminated by their returned line.');}}else if(p.parried){dodges++;speak(p.target,'Parried! I rewrote your equation and sent it back toward its sender.');log(p.target.name+' parried '+p.from.name+'’s line.');shots.push({x:p.target.x,y:p.target.y,kind:'dodge',life:28});}else{p.target.hp--;hits++;speak(p.from,'Direct hit! The math checks out.');speak(p.target,'Lucky shot. I am still in this.');log(p.target.name+' was hit · '+p.target.hp+' health left.');shots.push({x:p.target.x,y:p.target.y,kind:'hit',life:32});if(p.target.hp<=0){p.target.alive=false;log(p.target.name+' eliminated.');}}}
 function parryLine(p){
- const a=p.target,round=Math.floor(turn/Math.max(1,agents.length));
- if(a.parryReadyRound>round)return false;
+ const defender=p.target,attacker=p.from;
+ const round=Math.floor(turn/Math.max(1,agents.length));
+ if(defender.parryReadyRound>round||!attacker.alive)return false;
  const samples=p.eq.samples,idx=Math.max(1,Math.min(samples.length-2,Math.floor(p.progress*(samples.length-1))));
  const head=p.eq.point(p.progress),prev=samples[idx-1],next=samples[Math.min(samples.length-1,idx+1)];
  let tx=next.x-prev.x,ty=next.y-prev.y,len=Math.hypot(tx,ty)||1;tx/=len;ty/=len;
- // Pick a sideways deflection that carries the projectile outside the defender's collision radius.
  const side=Math.random()<.5?-1:1,nx=-ty*side,ny=tx*side;
- const start={x:head.x,y:head.y},end={x:a.x+nx*(a.radius+2.0)+tx*.8,y:a.y+ny*(a.radius+2.0)+ty*.8};
- const span=1-p.progress;
+ const start={x:head.x,y:head.y};
+ const end={x:attacker.x,y:attacker.y};
+ const remaining=samples.length-1-idx;
  for(let i=idx;i<samples.length;i++){
-  const u=(i-idx)/(samples.length-1-idx),smooth=u*u*(3-2*u);
-  const old=samples[i],curve=Math.sin(Math.PI*u)*1.35;
-  const redirected={x:start.x+(end.x-start.x)*smooth+nx*curve,y:start.y+(end.y-start.y)*smooth+ny*curve};
-  samples[i].x=redirected.x;samples[i].y=redirected.y;
+  const u=(i-idx)/Math.max(1,remaining),smooth=u*u*(3-2*u);
+  const arc=Math.sin(Math.PI*u)*Math.min(2.2,Math.hypot(end.x-start.x,end.y-start.y)*.22);
+  samples[i].x=start.x+(end.x-start.x)*smooth+nx*arc;
+  samples[i].y=start.y+(end.y-start.y)*smooth+ny*arc;
  }
- a.parryReadyRound=round+2;p.parried=true;p.eq.label+=' · PARRIED / FUNCTION REWRITTEN';
- $('equation').textContent=p.eq.label;$('equationBy').textContent=a.name+' changed the remaining equation · parry ready in 2 rounds';
- log(a.name+' calculated a new curve and redirected the remaining line. Parry cooldown: 2 rounds.');
- speak(a,'Parry! I changed the function. Your line is going somewhere else.');
+ defender.parryReadyRound=round+2;
+ p.parried=true;p.returned=true;
+ // Ownership and destination switch: the deflector now controls the reflected line,
+ // and the original attacker becomes its target.
+ p.from=defender;p.target=attacker;
+ p.eq.label+=' · PARRIED BACK TO SENDER / FUNCTION REWRITTEN';
+ $('equation').textContent=p.eq.label;
+ $('equationBy').textContent=defender.name+' redirected the line back to '+attacker.name+' · parry ready in 2 rounds';
+ log(defender.name+' reflected the line back toward its original sender, '+attacker.name+'. Parry cooldown: 2 rounds.');
+ speak(defender,'Parry! I reversed your equation. It is going straight back to your team!');
+ speak(attacker,'Wait—my own line is coming back at me!');
  return true;
 }
 function advance(dt){const speed=+$('speed').value;for(const p of projectiles){if(p.done)continue;p.progress=Math.min(1,p.progress+dt*speed/p.travel);if(!p.notified&&p.progress>=.48){p.notified=true;if(p.target.alive){log(p.target.name+' predicts the incoming path and attempts a parry.');if(!parryLine(p)){speak(p.target,'My parry is still recharging. I cannot rewrite this one.');}}}if(p.progress>=1)resolve(p);}projectiles=projectiles.filter(p=>!p.done);shots.forEach(s=>s.life--);shots=shots.filter(s=>s.life>0);const b=alive('blue').length,r=alive('red').length;if(!winner&&(!b||!r)){winner=b?'BLUE':'RED';running=false;clearInterval(timer);$('start').textContent='▶ Start battle';$('status').textContent='🏆 '+winner+' TEAM WINS';log(winner+' team wins!');}}
