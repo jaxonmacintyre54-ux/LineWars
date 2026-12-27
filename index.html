@@ -243,45 +243,41 @@ function inspectWallPath(eq){
  const at=wallCollisionProgress(eq);return{eq,blocked:at!==null,wallProgress:at};
 }
 function planWallAwareEquation(makeEquation,from,to){
- const base=makeEquation(),dir=to.x>=from.x?1:-1;
+ const base=makeEquation(),dir=to.x>=from.x?1:-1,dx=to.x-from.x,dy=to.y-from.y,len=Math.hypot(dx,dy)||1,tx=dx/len,ty=dy/len,nx=-ty,ny=tx;
  const build=lane=>{
-  const gates=[{x:-3.35,y:0},{x:-.8,y:0},{x:.8,y:0},{x:.8,y:lane},{x:3.2,y:lane},{x:3.2,y:0},{x:4.45,y:0},{x:6.55,y:0}];
-  const ordered=dir>0?gates:gates.slice().reverse();
-  const points=[{x:from.x,y:from.y},...ordered.filter(p=>dir>0?(p.x>from.x+.05&&p.x<to.x-.05):(p.x<from.x-.05&&p.x>to.x+.05)),{x:to.x,y:to.y}];
-  // Catmull-Rom spline: every waypoint becomes part of one continuous, flowing curve.
-  const dense=[];
+  const gates=[{x:-3.35,y:0},{x:-.8,y:0},{x:.8,y:0},{x:.8,y:lane},{x:3.2,y:lane},{x:3.2,y:0},{x:4.45,y:0},{x:6.55,y:0}],ordered=dir>0?gates:gates.slice().reverse();
+  const points=[{x:from.x,y:from.y},...ordered.filter(p=>dir>0?(p.x>from.x+.05&&p.x<to.x-.05):(p.x<from.x-.05&&p.x>to.x+.05)),{x:to.x,y:to.y}],dense=[];
+  // Smooth spline is only the safe corridor; the selected equation supplies the actual line personality.
   for(let i=0;i<points.length-1;i++){
-   const p0=points[Math.max(0,i-1)],p1=points[i],p2=points[i+1],p3=points[Math.min(points.length-1,i+2)];
-   const steps=Math.max(28,Math.ceil(Math.hypot(p2.x-p1.x,p2.y-p1.y)*24));
-   for(let k=0;k<steps;k++){
-    const t=k/steps,t2=t*t,t3=t2*t;
-    const x=.5*((2*p1.x)+(-p0.x+p2.x)*t+(2*p0.x-5*p1.x+4*p2.x-p3.x)*t2+(-p0.x+3*p1.x-3*p2.x+p3.x)*t3);
-    const y=.5*((2*p1.y)+(-p0.y+p2.y)*t+(2*p0.y-5*p1.y+4*p2.y-p3.y)*t2+(-p0.y+3*p1.y-3*p2.y+p3.y)*t3);
-    dense.push({x,y});
-   }
+   const p0=points[Math.max(0,i-1)],p1=points[i],p2=points[i+1],p3=points[Math.min(points.length-1,i+2)],steps=Math.max(32,Math.ceil(Math.hypot(p2.x-p1.x,p2.y-p1.y)*26));
+   for(let k=0;k<steps;k++){const t=k/steps,t2=t*t,t3=t2*t;dense.push({x:.5*(2*p1.x+(-p0.x+p2.x)*t+(2*p0.x-5*p1.x+4*p2.x-p3.x)*t2+(-p0.x+3*p1.x-3*p2.x+p3.x)*t3),y:.5*(2*p1.y+(-p0.y+p2.y)*t+(2*p0.y-5*p1.y+4*p2.y-p3.y)*t2+(-p0.y+3*p1.y-3*p2.y+p3.y)*t3)});}
   }
   dense.push(points[points.length-1]);
   return{points,dense};
  };
- let chosen=null;
- for(const lane of (Math.random()<.5?[3.35,-3.35]:[-3.35,3.35])){
-  const candidate=build(lane),samples=candidate.dense;
-  const probe={samples};
-  if(wallCollisionProgress(probe)===null){chosen=candidate;break;}
- }
- if(!chosen)chosen=build(Math.random()<.5?3.35:-3.35);
- const dense=chosen.dense,lengths=[0];
- for(let i=1;i<dense.length;i++)lengths[i]=lengths[i-1]+Math.hypot(dense[i].x-dense[i-1].x,dense[i].y-dense[i-1].y);
- const total=lengths[lengths.length-1]||1,samples=[];
- for(let k=0;k<=600;k++){
-  const d=total*k/600;let j=1;while(j<lengths.length-1&&lengths[j]<d)j++;
-  const span=lengths[j]-lengths[j-1]||1,u=(d-lengths[j-1])/span;
-  samples.push({x:dense[j-1].x+(dense[j].x-dense[j-1].x)*u,y:dense[j-1].y+(dense[j].y-dense[j-1].y)*u});
- }
+ let corridor=null;
+ for(const lane of (Math.random()<.5?[3.35,-3.35]:[-3.35,3.35])){const c=build(lane);if(wallCollisionProgress({samples:c.dense})===null){corridor=c;break;}}
+ if(!corridor)corridor=build(Math.random()<.5?3.35:-3.35);
+ const dense=corridor.dense,lengths=[0];for(let i=1;i<dense.length;i++)lengths[i]=lengths[i-1]+Math.hypot(dense[i].x-dense[i-1].x,dense[i].y-dense[i-1].y);
+ const total=lengths[lengths.length-1]||1,atDistance=q=>{const d=total*q;let j=1;while(j<lengths.length-1&&lengths[j]<d)j++;const u=(d-lengths[j-1])/(lengths[j]-lengths[j-1]||1);return{x:dense[j-1].x+(dense[j].x-dense[j-1].x)*u,y:dense[j-1].y+(dense[j].y-dense[j-1].y)*u};};
+ const raw=base.samples||[],rawAt=q=>{const at=q*(raw.length-1),i=Math.min(raw.length-2,Math.floor(at)),u=at-i,p=raw[i],n=raw[i+1];return{x:p.x*(1-u)+n.x*u,y:p.y*(1-u)+n.y*u};};
+ const makeSamples=amount=>{
+  const out=[];
+  for(let k=0;k<=480;k++){
+   const q=k/480,center=atDistance(q),before=atDistance(Math.max(0,q-.002)),after=atDistance(Math.min(1,q+.002)),vx=after.x-before.x,vy=after.y-before.y,vl=Math.hypot(vx,vy)||1,ux=vx/vl,uy=vy/vl,unx=-uy,uny=ux;
+   const rawPoint=rawAt(q),straightX=from.x+dx*q,straightY=from.y+dy*q,rx=rawPoint.x-straightX,ry=rawPoint.y-straightY;
+   const side=rx*nx+ry*ny,forward=rx*tx+ry*ty;
+   out.push({x:center.x+unx*side*amount+ux*forward*amount*.42,y:center.y+uny*side*amount+uy*forward*amount*.42});
+  }
+  out[0]={x:from.x,y:from.y};out[out.length-1]={x:to.x,y:to.y};return out;
+ };
+ let samples=null,used=0;
+ // Preserve as much of the chosen style's original geometry as the wall clearance allows.
+ for(const amount of [1,.85,.7,.55,.4,.28,.18,.1,.04,0]){const candidate=makeSamples(amount);if(wallCollisionProgress({samples:candidate})===null){samples=candidate;used=amount;break;}}
+ if(!samples)samples=makeSamples(0);
  const point=q=>{const at=Math.max(0,Math.min(1,q))*(samples.length-1),i=Math.min(samples.length-2,Math.floor(at)),u=at-i,p=samples[i],n=samples[i+1];return{x:p.x*(1-u)+n.x*u,y:p.y*(1-u)+n.y*u};};
- const planned={...base,samples,point,style:(base.style||'CURVE')+' · CONTINUOUS WALL CURVE',label:(base.label||'LINE')+' · CONTINUOUS SPLINE ROUTE',fullEquation:'Continuous curved route: '+chosen.points.map(p=>'('+p.x.toFixed(1)+','+p.y.toFixed(1)+')').join(' → '),prediction:'Continuous spline flowing through the wall openings'};
- const collision=wallCollisionProgress(planned);
- return{eq:planned,blocked:collision!==null,wallProgress:collision};
+ const planned={...base,samples,point,style:base.style+' · WALL-AWARE '+(used>.7?'FULL STYLE':used>.3?'ADAPTED STYLE':'SAFE STYLE'),label:base.label+' · STYLE-PRESERVING WALL ROUTE',fullEquation:base.fullEquation+'\n\nWALL ROUTING\nThe '+base.style+' geometry is mapped onto a collision-checked route through the wall gaps. Style amplitude retained: '+Math.round(used*100)+'%.',prediction:'Wall-safe route preserving '+base.style+' geometry ('+Math.round(used*100)+'% shape retained)'};
+ const collision=wallCollisionProgress(planned);return{eq:planned,blocked:collision!==null,wallProgress:collision};
 }
 function splitEquation(start,target,side){const dx=target.x-start.x,dy=target.y-start.y,len=Math.hypot(dx,dy)||1,nx=-dy/len,ny=dx/len,amp=Math.min(2.4,Math.max(1.0,len*.18))*side,samples=[];for(let i=0;i<=160;i++){const u=i/160,v=1-u;samples.push({x:v*v*start.x+2*v*u*(start.x+dx*.5+nx*amp)+u*u*target.x,y:v*v*start.y+2*v*u*(start.y+dy*.5+ny*amp)+u*u*target.y});}const point=q=>{const at=Math.max(0,Math.min(1,q))*160,i=Math.min(159,Math.floor(at)),u=at-i,p=samples[i],n=samples[i+1];return{x:p.x*(1-u)+n.x*u,y:p.y*(1-u)+n.y*u};};return{samples,point,label:'SPLIT BRANCH · '+target.name+' · CURVED SECONDARY PATH'};}
 function attack(a,dialogue){const foes=alive(a.team==='blue'?'red':'blue');if(!foes.length)return;let target=foes.find(x=>x.id===a.targetId);if(!target){const ranked=foes.map(x=>({x,score:(3-x.hp)*1.5+Math.random()*1.8+(a.personality==='BERSERKER'?Math.random()*2:0)})).sort((u,v)=>v.score-u.score);target=ranked[0].x;a.targetId=target.id;}a.moves=(a.moves||0)+1;if(a.personality==='CHAOS'||a.personality==='ULTIMATE'){target=foes[Math.floor(Math.random()*foes.length)];a.targetId=target.id;}const splitNow=a.personality==='SPLITTER'||a.personality==='ULTIMATE'||a.moves%4===0;const routedMain=planWallAwareEquation(()=>equationFor(a,target),a,target),eq=routedMain.eq;target.incomingAttempts=(target.incomingAttempts||0)+1;target.lastIncomingStyle=eq.style;conditionTalk(target,styleReactionKey(eq.style,a),{attacker:a,eq});roleContextTalk(a);roleContextTalk(target);if(target.incomingAttempts===1||target.incomingAttempts%3===0)conditionTalk(target,'ability',{attacker:a,eq});if(target.incomingAttempts>=4&&target.incomingAttempts%3===1)conditionTalk(target,'long',{attacker:a,eq});evals++;$('equation').textContent=eq.fullEquation;$('equationBy').textContent=a.name+' ('+a.team.toUpperCase()+') → '+target.name+' · CENTER ('+target.x.toFixed(1)+', '+target.y.toFixed(1)+') · RADIUS '+eq.targetRadius.toFixed(2)+' · '+eq.prediction;if(!llmWorker){if(dialogue&&dialogue.length)dialogue.forEach(d=>speak(d.speaker,d.message));else fallbackTalk(a,target);}projectiles.push({from:a,target,eq,progress:0,notified:false,done:false,travel:a.personality==='ULTIMATE'?.82:a.personality==='OVERDRIVE'?1.05:a.personality==='SNIPER'?1.25:1.8,bendStart:null,bendAmount:0,dotted:a.personality==='DOTTER'||a.personality==='ULTIMATE',recursiveSplit:a.personality==='ULTIMATE',splitAt:a.personality==='ULTIMATE'?.52:null,blocked:routedMain.blocked});if(a.personality==='ECHO'){projectiles.push({from:a,target,eq,progress:0,delay:.42,notified:false,done:false,travel:a.personality==='ULTIMATE'?.95:2.05,bendStart:null,bendAmount:0,dotted:a.personality==='DOTTER',blocked:routedMain.blocked,echo:true});log(a.name+' launched an echo copy that will follow the same equation.');}if(splitNow){const second=foes.filter(x=>x!==target).sort((u,v)=>Math.hypot(u.x-target.x,u.y-target.y)-Math.hypot(v.x-target.x,v.y-target.y))[0];if(second){const origin=eq.point(.52),rawBranch=splitEquation(origin,second,Math.random()<.5?-1:1),routedBranch=inspectWallPath(rawBranch),branch=routedBranch.eq;projectiles.push({from:a,target:second,eq:branch,progress:0,notified:false,done:false,travel:2.05,split:true,dotted:a.personality==='DOTTER'||a.personality==='ULTIMATE',recursiveSplit:a.personality==='ULTIMATE',splitAt:a.personality==='ULTIMATE'?.52:null,blocked:routedBranch.blocked});log(a.name+' split the line at 52% into two live branches: '+target.name+' and '+second.name+'.');}}log(a.name+' calculates '+eq.style+' toward '+target.name+' at ('+target.x.toFixed(1)+', '+target.y.toFixed(1)+'), radius '+eq.targetRadius.toFixed(2)+'. '+eq.prediction+'.');}
