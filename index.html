@@ -90,6 +90,37 @@ function styleReactionKey(style,attacker){
  return 'style_general';
 }
 
+
+const roleContextBanks={
+ same:[
+  ['Another {role} on this battlefield?','I recognize that {role} style.','A second {role} means a real comparison.','So we both chose {role}.','I wonder which {role} has the better plan.','A rival {role}? Interesting.','There is another {role} in this match.','Now we can compare two {role} strategies.','I know exactly what a {role} can do.','Two {role}s enter the same equation.'],
+  ['Let us see who uses the role better.','This should make the matchup interesting.','I am not giving them the advantage.','Only one of us gets bragging rights.','I will make my version count.']
+ ],
+ strong:[
+  ['They call {role} overpowered for a reason.','I know {role} can change a whole match.','This role has a serious advantage.','Being a {role} puts a target on me.','I can feel everyone watching the {role}.','The {role} toolkit is hard to ignore.','Some say {role} is too strong.','I know this role has powerful options.','The {role} reputation arrived before I did.','I have the tools people complain about.'],
+  ['I still have to make every move count.','Let us see if I can prove it.','The strategy matters more than the label.','I will not waste the advantage.','My opponents will have to adapt.']
+ ],
+ weak:[
+  ['They underestimate the {role} role.','Being a {role} is not the easy route.','I know {role} is considered a weaker pick.','This role has to work twice as hard.','People keep calling {role} underpowered.','I have heard the jokes about {role}.','The {role} path is an uphill challenge.','Nobody expects much from a {role}.','I know this role has limitations.','The {role} reputation is not exactly impressive.'],
+  ['I can still win with smart decisions.','I will make the matchup interesting.','A label does not decide the battle.','I am here to prove them wrong.','I will find a way to make it work.']
+ ]
+};
+const strongRoles=new Set(['GUARDIAN','FREECAST','SPLITTER','OVERDRIVE','SNIPER']);
+const weakRoles=new Set(['TRICKSTER','SHOWBOAT']);
+function roleContextTalk(a){
+ if(!a||!a.alive)return;
+ a.roleTalked=a.roleTalked||{};
+ const same=agents.find(x=>x.alive&&x!==a&&x.personality===a.personality);
+ const keys=[];
+ if(same&&!a.roleTalked.same){keys.push('same');a.roleTalked.same=true;}
+ if(strongRoles.has(a.personality)&&!a.roleTalked.strong){keys.push('strong');a.roleTalked.strong=true;}
+ if(weakRoles.has(a.personality)&&!a.roleTalked.weak){keys.push('weak');a.roleTalked.weak=true;}
+ for(const key of keys){
+  const bank=roleContextBanks[key],start=bank[0][Math.floor(Math.random()*bank[0].length)],end=bank[1][Math.floor(Math.random()*bank[1].length)];
+  speak(a,start.replaceAll('{role}',a.personality)+' '+end);
+ }
+}
+
 const taunts={blue:['Your equations are embarrassing.','I saw that coming three turns ago.','My curve is already on its way.','Try plotting a way out of this.'],red:['Is that your best function?','I could solve you in my sleep.','Nice curve. Shame if it missed.','My team owns this graph.']};
 function fallbackTalk(a,target){
  const ally=alive(a.team).filter(x=>x!==a).sort((u,v)=>Math.hypot(u.x-target.x,u.y-target.y)-Math.hypot(v.x-target.x,v.y-target.y))[0]||a;
@@ -201,7 +232,7 @@ function equationFor(a,t){
  return {point,label,fullEquation,termCount,style,prediction,minClearance,targetRadius:t.radius||.62,pathLength,samples,speedAt,speedLayers,shapeLayers};
 }
 function splitEquation(start,target,side){const dx=target.x-start.x,dy=target.y-start.y,len=Math.hypot(dx,dy)||1,nx=-dy/len,ny=dx/len,amp=Math.min(2.4,Math.max(1.0,len*.18))*side,samples=[];for(let i=0;i<=160;i++){const u=i/160,v=1-u;samples.push({x:v*v*start.x+2*v*u*(start.x+dx*.5+nx*amp)+u*u*target.x,y:v*v*start.y+2*v*u*(start.y+dy*.5+ny*amp)+u*u*target.y});}const point=q=>{const at=Math.max(0,Math.min(1,q))*160,i=Math.min(159,Math.floor(at)),u=at-i,p=samples[i],n=samples[i+1];return{x:p.x*(1-u)+n.x*u,y:p.y*(1-u)+n.y*u};};return{samples,point,label:'SPLIT BRANCH · '+target.name+' · CURVED SECONDARY PATH'};}
-function attack(a,dialogue){const foes=alive(a.team==='blue'?'red':'blue');if(!foes.length)return;let target=foes.find(x=>x.id===a.targetId);if(!target){const ranked=foes.map(x=>({x,score:(3-x.hp)*1.5+Math.random()*1.8+(a.personality==='BERSERKER'?Math.random()*2:0)})).sort((u,v)=>v.score-u.score);target=ranked[0].x;a.targetId=target.id;}a.moves=(a.moves||0)+1;if(a.personality==='CHAOS'){target=foes[Math.floor(Math.random()*foes.length)];a.targetId=target.id;}const splitNow=a.personality==='SPLITTER'||a.moves%4===0;const eq=equationFor(a,target);target.incomingAttempts=(target.incomingAttempts||0)+1;target.lastIncomingStyle=eq.style;conditionTalk(target,styleReactionKey(eq.style,a),{attacker:a,eq});if(target.incomingAttempts===1||target.incomingAttempts%3===0)conditionTalk(target,'ability',{attacker:a,eq});if(target.incomingAttempts>=4&&target.incomingAttempts%3===1)conditionTalk(target,'long',{attacker:a,eq});evals++;$('equation').textContent=eq.fullEquation;$('equationBy').textContent=a.name+' ('+a.team.toUpperCase()+') → '+target.name+' · CENTER ('+target.x.toFixed(1)+', '+target.y.toFixed(1)+') · RADIUS '+eq.targetRadius.toFixed(2)+' · '+eq.prediction;if(!llmWorker){if(dialogue&&dialogue.length)dialogue.forEach(d=>speak(d.speaker,d.message));else fallbackTalk(a,target);}projectiles.push({from:a,target,eq,progress:0,notified:false,done:false,travel:a.personality==='OVERDRIVE'?1.05:a.personality==='SNIPER'?1.25:1.8,bendStart:null,bendAmount:0,dotted:a.personality==='DOTTER'});if(a.personality==='ECHO'){projectiles.push({from:a,target,eq,progress:0,delay:.42,notified:false,done:false,travel:2.05,bendStart:null,bendAmount:0,dotted:a.personality==='DOTTER',echo:true});log(a.name+' launched an echo copy that will follow the same equation.');}if(splitNow){const second=foes.filter(x=>x!==target).sort((u,v)=>Math.hypot(u.x-target.x,u.y-target.y)-Math.hypot(v.x-target.x,v.y-target.y))[0];if(second){const origin=eq.point(.52),branch=splitEquation(origin,second,Math.random()<.5?-1:1);projectiles.push({from:a,target:second,eq:branch,progress:0,notified:false,done:false,travel:2.05,split:true,dotted:a.personality==='DOTTER'});log(a.name+' split the line at 52% into two live branches: '+target.name+' and '+second.name+'.');}}log(a.name+' calculates '+eq.style+' toward '+target.name+' at ('+target.x.toFixed(1)+', '+target.y.toFixed(1)+'), radius '+eq.targetRadius.toFixed(2)+'. '+eq.prediction+'.');}
+function attack(a,dialogue){const foes=alive(a.team==='blue'?'red':'blue');if(!foes.length)return;let target=foes.find(x=>x.id===a.targetId);if(!target){const ranked=foes.map(x=>({x,score:(3-x.hp)*1.5+Math.random()*1.8+(a.personality==='BERSERKER'?Math.random()*2:0)})).sort((u,v)=>v.score-u.score);target=ranked[0].x;a.targetId=target.id;}a.moves=(a.moves||0)+1;if(a.personality==='CHAOS'){target=foes[Math.floor(Math.random()*foes.length)];a.targetId=target.id;}const splitNow=a.personality==='SPLITTER'||a.moves%4===0;const eq=equationFor(a,target);target.incomingAttempts=(target.incomingAttempts||0)+1;target.lastIncomingStyle=eq.style;conditionTalk(target,styleReactionKey(eq.style,a),{attacker:a,eq});roleContextTalk(a);roleContextTalk(target);if(target.incomingAttempts===1||target.incomingAttempts%3===0)conditionTalk(target,'ability',{attacker:a,eq});if(target.incomingAttempts>=4&&target.incomingAttempts%3===1)conditionTalk(target,'long',{attacker:a,eq});evals++;$('equation').textContent=eq.fullEquation;$('equationBy').textContent=a.name+' ('+a.team.toUpperCase()+') → '+target.name+' · CENTER ('+target.x.toFixed(1)+', '+target.y.toFixed(1)+') · RADIUS '+eq.targetRadius.toFixed(2)+' · '+eq.prediction;if(!llmWorker){if(dialogue&&dialogue.length)dialogue.forEach(d=>speak(d.speaker,d.message));else fallbackTalk(a,target);}projectiles.push({from:a,target,eq,progress:0,notified:false,done:false,travel:a.personality==='OVERDRIVE'?1.05:a.personality==='SNIPER'?1.25:1.8,bendStart:null,bendAmount:0,dotted:a.personality==='DOTTER'});if(a.personality==='ECHO'){projectiles.push({from:a,target,eq,progress:0,delay:.42,notified:false,done:false,travel:2.05,bendStart:null,bendAmount:0,dotted:a.personality==='DOTTER',echo:true});log(a.name+' launched an echo copy that will follow the same equation.');}if(splitNow){const second=foes.filter(x=>x!==target).sort((u,v)=>Math.hypot(u.x-target.x,u.y-target.y)-Math.hypot(v.x-target.x,v.y-target.y))[0];if(second){const origin=eq.point(.52),branch=splitEquation(origin,second,Math.random()<.5?-1:1);projectiles.push({from:a,target:second,eq:branch,progress:0,notified:false,done:false,travel:2.05,split:true,dotted:a.personality==='DOTTER'});log(a.name+' split the line at 52% into two live branches: '+target.name+' and '+second.name+'.');}}log(a.name+' calculates '+eq.style+' toward '+target.name+' at ('+target.x.toFixed(1)+', '+target.y.toFixed(1)+'), radius '+eq.targetRadius.toFixed(2)+'. '+eq.prediction+'.');}
 function requestLLMDialogue(a,target,eq){
  if(!llmWorker||!llmReady||llmBusy||!a||!target)return;
  const roster=agents.filter(x=>x.alive).map(x=>x.name+' ['+x.team.toUpperCase()+', '+x.personality+', '+x.hp+'/3 HP]').join('; ');
