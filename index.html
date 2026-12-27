@@ -208,7 +208,7 @@ function equationFor(a,t,forcedStyle=null){
   weave=obstacles.map(o=>{const q=((o.x-a.x)*dx+(o.y-a.y)*dy)/(len*len);return {o,q,side:Math.sign((o.x-a.x)*nx+(o.y-a.y)*ny)||((Math.random()<.5)?-1:1)};}).filter(v=>v.q>.12&&v.q<1.12).sort((u,v)=>u.q-v.q);
   if(!weave.length)weave=[{o:{x:a.x+dx*.72+nx*.2,y:a.y+dy*.72+ny*.2},q:.72,side:1}];
  }
- const samples=new Array(241);
+ const samples=new Array(161);
  for(let j=0;j<samples.length;j++){
   const q=j/(samples.length-1),fade=Math.sin(Math.PI*q);
   let off=0,along=0,wave=0;
@@ -355,7 +355,7 @@ function pretrainWallAvoidance(){
      if(candidate&&wallCollisionProgress(candidate)===null){
       safeTotal++;memory.safeStyles[style]=(memory.safeStyles[style]||0)+1;
       let length=0;for(let j=1;j<candidate.samples.length;j++)length+=Math.hypot(candidate.samples[j].x-candidate.samples[j-1].x,candidate.samples[j].y-candidate.samples[j-1].y);
-      if(!best||length<best.length)best={style,eq:candidate,length};
+      const direct=Math.hypot(target.x-a.x,target.y-a.y)||1,shapeScore=(()=>{let lateral=0,turns=0,prev=0;for(let k=1;k<candidate.samples.length-1;k++){const p0=candidate.samples[k-1],p1=candidate.samples[k],p2=candidate.samples[k+1],cross=(p1.x-p0.x)*(p2.y-p1.y)-(p1.y-p0.y)*(p2.x-p1.x),dot=(p1.x-p0.x)*(p2.x-p1.x)+(p1.y-p0.y)*(p2.y-p1.y),angle=Math.atan2(cross,dot);lateral+=Math.hypot(p1.x-(a.x+(target.x-a.x)*k/(candidate.samples.length-1)),p1.y-(a.y+(target.y-a.y)*k/(candidate.samples.length-1)));if(k>1&&Math.abs(angle-prev)>.035)turns++;prev=angle;}const rms=lateral/Math.max(1,candidate.samples.length-2),ratio=length/direct;return Math.min(3.2,ratio)*1.2+Math.min(4.5,rms)*.9+Math.min(18,turns)*.035;})();if(!best||shapeScore>best.score)best={style,eq:candidate,length,score:shapeScore};
      }else{blockedTotal++;memory.blockedStyles[style]=(memory.blockedStyles[style]||0)+1;}
     }
     if(best)pool.push(best);
@@ -364,7 +364,7 @@ function pretrainWallAvoidance(){
     const safeRoute=guaranteedWallRoute(a,target);
     if(safeRoute)pool.push({style:'GUARANTEED SAFE ROUTE',eq:safeRoute,length:safeRoute.pathLength||0});
    }
-   memory.cache[target.id]=pool;
+   pool.sort((u,v)=>(v.score||0)-(u.score||0));memory.cache[target.id]=pool;memory.deckCursor=memory.deckCursor||{};memory.deckCursor[target.id]=0;
   }
  }
  return{tested,safeTotal,blockedTotal,styles:styles.length,pairs};
@@ -372,25 +372,22 @@ function pretrainWallAvoidance(){
 function chooseWallSafeEquation(a,target){
  const memory=a.wallPolicy||(a.wallPolicy={cache:{},styleUses:{},shots:0});
  const pool=memory.cache?.[target.id]||[];
- const available=pool;
- if(!available.length)return{eq:null,blocked:true,checked:0,safeCount:0};
- const globalRecent=recentBattleStyles.slice(-Math.min(12,Math.max(0,available.length-1)));
- const agentRecent=(a.recentStyles||[]).slice(-Math.min(8,Math.max(0,available.length-1)));
- let choices=available.filter(item=>!globalRecent.includes(item.style)&&!agentRecent.includes(item.style));
- if(!choices.length)choices=available.filter(item=>!agentRecent.includes(item.style));
- if(!choices.length)choices=available;
- const usage=memory.styleUses||{},minimum=Math.min(...choices.map(item=>usage[item.style]||0));
- const leastUsed=choices.filter(item=>(usage[item.style]||0)===minimum);
- const selected=leastUsed[Math.floor(Math.random()*leastUsed.length)],best=selected.eq;
- memory.shots++;memory.lastChecked=0;memory.lastSafe=available.length;
+ if(!pool.length)return{eq:null,blocked:true,checked:0,safeCount:0};
+ const roleOrder={TRICKSTER:['FIGURE EIGHT','PINBALL','DOUBLE HOOK','SIDEWINDER','CORKSCREW','WEAVING DETOUR'],TACTICIAN:['SLALOM','TARGET SURROUND','WIDE ARC','HOOK TURN','SPIRAL FINISH','ORBITAL APPROACH'],SHOWBOAT:['SHOW-OFF LOOP','DOUBLE LOOP','HELIX','HEARTBEAT','RIBBON TWIST','DOUBLE SURROUND'],BERSERKER:['SPIKE ZIGZAG','TRIPLE WAVE','WIDE SLALOM','BOUNCING ARC','PULSE ZIGZAG'],SENTINEL:['CRESCENT','REVERSE ARC','SMOOTH S-CURVE','DIAMOND SWEEP','TARGET SURROUND'],SNIPER:['NEEDLE TURN','DIAGONAL CUT','SMOOTH S-CURVE','CRESCENT','STRAIGHT SHOT'],WEBBER:['WEB FUNCTION','LATTICE','SPIRAL BRAID','FAN BURST','DOUBLE FAN','WAVE FOLD'],ULTIMATE:['SPIRAL BRAID','FIGURE EIGHT','CUBIC LOOP','DOUBLE LOOP','WIDE FIGURE EIGHT','HELIX']};
+ const preferred=roleOrder[a.personality]||[];
+ const ordered=pool.slice().sort((u,v)=>{const ui=preferred.indexOf(u.style),vi=preferred.indexOf(v.style);return (ui<0?999:ui)-(vi<0?999:vi)||(v.score||0)-(u.score||0);});
+ const cursor=memory.deckCursor||(memory.deckCursor={}),key=target.id,index=cursor[key]||0;
+ const selected=ordered[index%ordered.length];cursor[key]=index+1;
+ const best={...selected.eq};
+ memory.shots++;memory.lastChecked=0;memory.lastSafe=pool.length;
  best.fingerprint=equationFingerprint(best);usedEquationFingerprints.add(best.fingerprint);
  memory.lastSafeStyle=selected.style;a.lastSafeStyle=selected.style;
  memory.styleUses=memory.styleUses||{};memory.styleUses[selected.style]=(memory.styleUses[selected.style]||0)+1;
  a.recentStyles=a.recentStyles||[];a.recentStyles.push(selected.style);a.recentStyles=a.recentStyles.slice(-8);
  recentBattleStyles.push(selected.style);recentBattleStyles=recentBattleStyles.slice(-12);
- best.prediction=(best.prediction||'')+' · PRE-TRAINED WALL-SAFE CACHE · '+available.length+' stored paths';
- best.fullEquation=(best.fullEquation||'')+'\n\nPRE-TRAINED WALL-SAFE PATH\nThis exact trajectory was generated and collision-checked before the battle began. No path training or candidate search occurs during the battle.';
- return{eq:best,blocked:false,checked:0,safeCount:available.length};
+ best.prediction=(best.prediction||'')+' · PRE-PLANNED '+a.personality+' STYLE DECK · '+pool.length+' stored trajectories';
+ best.fullEquation=(best.fullEquation||'')+'\n\nPRE-PLANNED WALL-SAFE TRAJECTORY\nSelected from the precomputed style deck; this path is reused without training or search during battle.';
+ return{eq:best,blocked:false,checked:0,safeCount:pool.length};
 }
 function planWallAwareEquation(makeEquation,from,to){
  const base=makeEquation(),dir=to.x>=from.x?1:-1,dx=to.x-from.x,dy=to.y-from.y,len=Math.hypot(dx,dy)||1,tx=dx/len,ty=dy/len,nx=-ty,ny=tx;
@@ -569,7 +566,7 @@ function draw(){
  }
  for(const q of particles){ctx.globalAlpha=Math.max(0,q.life/q.max);ctx.fillStyle=q.color;ctx.beginPath();ctx.arc(px(q.x),py(q.y),q.size*Math.max(.25,q.life/q.max),0,Math.PI*2);ctx.fill();}ctx.globalAlpha=1;for(const sh of shots){ctx.beginPath();ctx.arc(px(sh.x),py(sh.y),30-sh.life*.6,0,Math.PI*2);ctx.strokeStyle=sh.kind==='hit'?'#777':'#aaa';ctx.globalAlpha=sh.life/28;ctx.lineWidth=2;ctx.stroke();ctx.globalAlpha=1;}
 }
-function frame(now){if(llmLoading){if(now-lastUI>=250){update();lastUI=now;}lastFrame=now;requestAnimationFrame(frame);return;}if(pendingLLMDialogue&&llmWorker&&llmReady&&!llmBusy&&projectiles.length===0){const job=pendingLLMDialogue;pendingLLMDialogue=null;requestLLMDialogue(job.a,job.target,job.eq);}if(!lastFrame)lastFrame=now;const dt=Math.min(.05,(now-lastFrame)/1000);lastFrame=now;if(running){advance(dt);const paintInterval=llmBusy?100:33;if(now-lastPaint>=paintInterval){draw();lastPaint=now;}if(now-lastUI>=160){update();lastUI=now;}}requestAnimationFrame(frame);}
+function frame(now){if(llmLoading){if(now-lastUI>=250){update();lastUI=now;}lastFrame=now;requestAnimationFrame(frame);return;}if(pendingLLMDialogue&&llmWorker&&llmReady&&!llmBusy&&projectiles.length===0){const job=pendingLLMDialogue;pendingLLMDialogue=null;requestLLMDialogue(job.a,job.target,job.eq);}if(!lastFrame)lastFrame=now;const dt=Math.min(.05,(now-lastFrame)/1000);lastFrame=now;if(running){advance(dt);const paintInterval=llmBusy?160:50;if(now-lastPaint>=paintInterval){draw();lastPaint=now;}if(now-lastUI>=300){update();lastUI=now;}}requestAnimationFrame(frame);}
 function reset(){running=false;clearInterval(timer);usedEquationFingerprints.clear();recentBattleStyles=[];turn=hits=dodges=evals=0;nextIndex=0;projectiles=[];webs=[];shots=[];particles=[];logs=[];chats=[];llmQueue=[];llmAttackCount=0;pendingLLMDialogue=null;winner=null;$('chat').innerHTML='';$('equation').textContent='No active line';$('equationBy').textContent='Waiting for first attack';makeAgents();const wallTraining=pretrainWallAvoidance();$('status').textContent='● READY';$('start').textContent='▶ Start battle';log('Wall-avoidance training complete: '+wallTraining.tested+' paths pre-trained across '+wallTraining.pairs+' shooter-target matchups and '+wallTraining.styles+' styles ('+wallTraining.safeTotal+' safe, '+wallTraining.blockedTotal+' rejected). All safe paths are cached before battle; no candidate generation or training runs during play. Turn rotation advances even when a player has no cached path.');update();draw();}
 function schedule(){clearInterval(timer);timer=setInterval(()=>{if(running&&!tickBusy)stepCore();},Math.max(120,1200/(+$('speed').value)));}
 async function run(){if(winner)reset();running=!running;$('start').disabled=false;$('start').textContent=running?'Ⅱ Pause':'▶ Start battle';$('status').textContent=running?'● BATTLE LIVE':'Ⅱ PAUSED';if(running)schedule();else clearInterval(timer);}
