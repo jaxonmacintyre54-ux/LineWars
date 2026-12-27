@@ -267,6 +267,22 @@ function equationFingerprint(eq){
  for(let i=0;i<count;i++){const p=samples[Math.round(i*(samples.length-1)/(count-1))]||{x:0,y:0};parts.push(Math.round(p.x*100)+','+Math.round(p.y*100));}
  return parts.join(';');
 }
+function pretrainWallAvoidance(){
+ let tested=0,safeTotal=0,blockedTotal=0;
+ for(const a of agents){
+  const memory=a.wallPolicy={safeStyles:{},blockedStyles:{},shots:0,pretrained:true,trainingSamples:0};
+  const foes=alive(a.team==='blue'?'red':'blue');
+  for(const target of foes){
+   for(let sample=0;sample<3;sample++){
+    const candidate=equationFor(a,target),style=candidate.style;
+    memory.trainingSamples++;tested++;
+    if(wallCollisionProgress(candidate)!==null){memory.blockedStyles[style]=(memory.blockedStyles[style]||0)+1;blockedTotal++;}
+    else{memory.safeStyles[style]=(memory.safeStyles[style]||0)+1;safeTotal++;}
+   }
+  }
+ }
+ return{tested,safeTotal,blockedTotal};
+}
 function chooseWallSafeEquation(a,target){
  const memory=a.wallPolicy||(a.wallPolicy={safeStyles:{},blockedStyles:{},shots:0});
  let best=null,bestScore=-Infinity;
@@ -274,18 +290,18 @@ function chooseWallSafeEquation(a,target){
  for(let i=0;i<192;i++){
   const candidate=equationFor(a,target),style=candidate.style,collision=wallCollisionProgress(candidate);
   if(collision!==null){memory.blockedStyles[style]=(memory.blockedStyles[style]||0)+1;continue;}
+  memory.safeStyles[style]=(memory.safeStyles[style]||0)+1;
   const fingerprint=equationFingerprint(candidate);
   if(usedEquationFingerprints.has(fingerprint))continue;
   const samples=candidate.samples||[];let length=0;
   for(let j=1;j<samples.length;j++)length+=Math.hypot(samples[j].x-samples[j-1].x,samples[j].y-samples[j-1].y);
   const safe=memory.safeStyles[style]||0,blocked=memory.blockedStyles[style]||0;
-  const learned=(safe-blocked)/(safe+blocked+1),score=learned*2.1-length*.012+Math.random()*.16;
+  const learned=(safe-blocked)/(safe+blocked+1),score=learned*5.5-length*.012+Math.random()*.12;
   if(score>bestScore){bestScore=score;best=candidate;best.fingerprint=fingerprint;}
  }
  memory.shots++;
  if(best){
   usedEquationFingerprints.add(best.fingerprint);
-  memory.safeStyles[best.style]=(memory.safeStyles[best.style]||0)+1;
   best.prediction=(best.prediction||'')+' · ORIGINAL EQUATION · NEVER REUSED';
   best.fullEquation=(best.fullEquation||'')+'\\n\\nUNIQUENESS\nGenerated specifically for this attack. Its sampled path fingerprint has not been used by any agent in this battle.';
   return{eq:best,blocked:false};
@@ -456,7 +472,7 @@ for(const p of projectiles){const head=p.eq.point(p.progress);ctx.save();const s
 for(const a of agents){const x=px(a.x),y=py(a.y);ctx.beginPath();ctx.arc(x,y,a.alive?13:10,0,Math.PI*2);ctx.fillStyle=a.alive?a.color:'#455064';ctx.fill();ctx.lineWidth=3;ctx.strokeStyle=a.cool?'#ffc66d':'#e7f1ff';ctx.stroke();ctx.fillStyle='#07101c';ctx.font='bold 11px system-ui';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(a.id,x,y);ctx.fillStyle='#e5efff';ctx.font='12px system-ui';ctx.fillText(a.name,x,y-24);if(a.alive&&a.bubble){ctx.font='11px system-ui';const words=a.bubble.split(/\\s+/),lines=[];let line='';for(const word of words){const test=line?line+' '+word:word;if(ctx.measureText(test).width>210&&line){lines.push(line);line=word;}else line=test;}if(line)lines.push(line);const shown=lines.slice(0,4);if(lines.length>4)shown[3]=shown[3].slice(0,Math.max(0,shown[3].length-1))+'…';const bw=Math.min(238,Math.max(82,...shown.map(v=>ctx.measureText(v).width+16))),bh=shown.length*14+12,bx=Math.max(4,Math.min(W-bw-4,x-bw/2)),by=Math.max(4,y-70-bh);ctx.fillStyle='#e8f0ff';ctx.strokeStyle=a.color;ctx.lineWidth=1.5;ctx.beginPath();ctx.roundRect(bx,by,bw,bh,7);ctx.fill();ctx.stroke();ctx.fillStyle='#101a2a';ctx.textAlign='center';ctx.textBaseline='middle';shown.forEach((v,i)=>ctx.fillText(v,bx+bw/2,by+8+i*14,bw-12));}}
 for(const q of particles){ctx.globalAlpha=Math.max(0,q.life/q.max);ctx.fillStyle=q.color;ctx.shadowBlur=0;ctx.beginPath();ctx.arc(px(q.x),py(q.y),q.size*Math.max(.25,q.life/q.max),0,Math.PI*2);ctx.fill();}ctx.globalAlpha=1;ctx.shadowBlur=0;for(const s of shots){ctx.beginPath();ctx.arc(px(s.x),py(s.y),30-s.life*.6,0,Math.PI*2);ctx.strokeStyle=s.kind==='hit'?'#fff':'#ffc66d';ctx.globalAlpha=s.life/28;ctx.lineWidth=3;ctx.stroke();ctx.globalAlpha=1;}}
 function frame(now){if(pendingLLMDialogue&&llmWorker&&llmReady&&!llmBusy&&projectiles.length===0){const job=pendingLLMDialogue;pendingLLMDialogue=null;requestLLMDialogue(job.a,job.target,job.eq);}if(!lastFrame)lastFrame=now;const dt=Math.min(.05,(now-lastFrame)/1000);lastFrame=now;if(running){advance(dt);const paintInterval=llmBusy?66:33;if(now-lastPaint>=paintInterval){draw();lastPaint=now;}if(now-lastUI>=120){update();lastUI=now;}}requestAnimationFrame(frame);}
-function reset(){running=false;clearInterval(timer);usedEquationFingerprints.clear();turn=hits=dodges=evals=0;nextIndex=0;projectiles=[];shots=[];particles=[];logs=[];chats=[];llmQueue=[];llmAttackCount=0;pendingLLMDialogue=null;winner=null;$('chat').innerHTML='';$('equation').textContent='No active line';$('equationBy').textContent='Waiting for first attack';makeAgents();$('status').textContent='● READY';$('start').textContent='▶ Start battle';log('Battle initialized. Both teams know opponent coordinates.');update();draw();}
+function reset(){running=false;clearInterval(timer);usedEquationFingerprints.clear();turn=hits=dodges=evals=0;nextIndex=0;projectiles=[];shots=[];particles=[];logs=[];chats=[];llmQueue=[];llmAttackCount=0;pendingLLMDialogue=null;winner=null;$('chat').innerHTML='';$('equation').textContent='No active line';$('equationBy').textContent='Waiting for first attack';makeAgents();const wallTraining=pretrainWallAvoidance();$('status').textContent='● READY';$('start').textContent='▶ Start battle';log('Pre-trained wall avoidance: '+wallTraining.tested+' simulated equations ('+wallTraining.safeTotal+' clear, '+wallTraining.blockedTotal+' blocked). Agents favor learned safe styles and still reject every wall-crossing candidate.');update();draw();}
 function schedule(){clearInterval(timer);timer=setInterval(()=>{if(running&&!tickBusy)stepCore();},Math.max(120,1200/(+$('speed').value)));}
 async function run(){if(winner)reset();running=!running;$('start').disabled=false;$('start').textContent=running?'Ⅱ Pause':'▶ Start battle';$('status').textContent=running?'● BATTLE LIVE':'Ⅱ PAUSED';if(running)schedule();else clearInterval(timer);}
 ['blueList','redList'].forEach(id=>$(id).addEventListener('change',e=>{const el=e.target;if(!el.matches('.typeSelect'))return;const a=agents.find(x=>x.id===el.dataset.agent);if(!a)return;const traits={ULTIMATE:'all roles combined',TRICKSTER:'misdirection',TACTICIAN:'precision',SHOWBOAT:'style',BERSERKER:'pressure',SENTINEL:'defense',GUARDIAN:'unlimited parry',DOTTER:'dotted paths',FREECAST:'no turn wait, no cooldown',SPLITTER:'splits every attack',OVERDRIVE:'faster projectiles',SNIPER:'precise fast trajectories',ECHO:'duplicates each equation',CHAOS:'random target selection'};a.personality=el.value;a.trait=traits[el.value]||'balanced';log(a.name+' is now a '+a.personality+'.');update();}));
