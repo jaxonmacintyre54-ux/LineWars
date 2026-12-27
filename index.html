@@ -374,7 +374,7 @@ function requestLLMDialogue(a,target,eq){
 function handleLLMMessage(event){
  const d=event.data||{};
  if(d.type==='progress'){$('llmStatus').textContent='LLM loading: '+(d.text||'working…');return;}
- if(d.type==='ready'){llmReady=true;llmLoading=false;$('llmStatus').textContent='LLM ready · natural character conversations';$('loadLLM').textContent='LLM loaded · worker';$('loadLLM').disabled=true;return;}
+ if(d.type==='ready'){llmReady=true;llmLoading=false;$('llmStatus').textContent='LLM ready · '+(d.gpu||'GPU')+' · '+(d.model||'natural character conversations');$('loadLLM').textContent='LLM loaded · worker';$('loadLLM').disabled=true;return;}
  if(d.type==='error'){$('llmStatus').textContent='LLM: '+d.message;log('LLM: '+d.message);llmBusy=false;if(d.fatal){llmWorker?.terminate();llmWorker=null;llmReady=false;llmLoading=false;$('loadLLM').disabled=false;}return;}
  if(d.type==='reply'){
   llmBusy=false;
@@ -398,8 +398,30 @@ let engine=null,busy=false;
 self.onmessage=async e=>{
  const d=e.data||{};
  if(d.type==='init'){
-  try{engine=await CreateMLCEngine('Qwen2.5-0.5B-Instruct-q4f16_1-MLC',{initProgressCallback:p=>self.postMessage({type:'progress',text:p.text||'loading…'})});self.postMessage({type:'ready'});}
-  catch(err){self.postMessage({type:'error',message:err.message,fatal:true});}
+  try{
+   if(!self.navigator?.gpu)throw Error('WebGPU is not exposed inside the AI worker. Open the game in a current Chrome tab; this browser may expose WebGPU only on the page.');
+   self.postMessage({type:'progress',text:'Checking Qualcomm GPU in AI worker…'});
+   let adapter=await self.navigator.gpu.requestAdapter({powerPreference:'high-performance'});
+   if(!adapter)adapter=await self.navigator.gpu.requestAdapter();
+   if(!adapter)throw Error('Chrome exposes WebGPU, but the AI worker cannot obtain a GPU adapter.');
+   const f16=adapter.features.has('shader-f16');
+   const info=adapter.info||{};
+   const gpuName=[info.vendor,info.architecture].filter(Boolean).join(' ')||'GPU adapter';
+   self.postMessage({type:'progress',text:'GPU detected: '+gpuName+' · '+(f16?'16-bit model supported':'using compatible 32-bit model')});
+   let testDevice;
+   try{testDevice=await adapter.requestDevice();}catch(deviceError){throw Error('GPU adapter found ('+gpuName+'), but requesting a GPU device failed: '+deviceError.message);}
+   testDevice.destroy();
+   const models=f16?['Qwen2.5-0.5B-Instruct-q4f16_1-MLC','Qwen2.5-0.5B-Instruct-q4f32_1-MLC']:['Qwen2.5-0.5B-Instruct-q4f32_1-MLC','Qwen2.5-0.5B-Instruct-q4f16_1-MLC'];
+   let lastError;
+   for(const model of models){
+    try{
+     self.postMessage({type:'progress',text:'Loading '+model+'…'});
+     engine=await CreateMLCEngine(model,{initProgressCallback:p=>self.postMessage({type:'progress',text:p.text||'Loading model…'})});
+     self.postMessage({type:'ready',model,gpu:gpuName});return;
+    }catch(err){lastError=err;engine=null;self.postMessage({type:'progress',text:model+' failed; trying compatibility fallback…'});}
+   }
+   throw Error('GPU was detected and device creation succeeded, but WebLLM could not initialize either model. Last error: '+(lastError?.message||'unknown error'));
+  }catch(err){self.postMessage({type:'error',message:err?.message||String(err),fatal:true});}
  }
  if(d.type==='chat'&&engine&&!busy){
   busy=true;
