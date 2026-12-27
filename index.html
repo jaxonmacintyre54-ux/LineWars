@@ -24,7 +24,7 @@
 'use strict';
 const canvas=document.getElementById('field'),ctx=canvas.getContext('2d'),W=900,H=590;
 const bounds={xmin:-10,xmax:10,ymin:-6.5,ymax:6.5},$=id=>document.getElementById(id);
-let agents=[],turn=0,hits=0,dodges=0,evals=0,running=false,timer=null,projectiles=[],shots=[],logs=[],chats=[],winner=null,nextIndex=0,lastFrame=0,lastPaint=0;
+let agents=[],turn=0,hits=0,dodges=0,evals=0,running=false,tickBusy=false,timer=null,projectiles=[],shots=[],logs=[],chats=[],winner=null,nextIndex=0,lastFrame=0,lastPaint=0;
 let llmEngine=null,llmLoading=false,llmBusy=false,llmQueue=[],llmAttackCount=0;
 const px=x=>(x-bounds.xmin)/20*W,py=y=>H-(y-bounds.ymin)/13*H,wx=x=>bounds.xmin+x/W*20;
 const alive=t=>agents.filter(a=>a.team===t&&a.alive);
