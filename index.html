@@ -203,7 +203,8 @@ function parryLine(p){
  p.parried=true;p.returned=true;
  // The deflector becomes the line's owner; its original shooter is now the target.
  p.from=defender;p.target=attacker;
- p.progress=0;p.notified=true;p.travel=1.8;
+ // Re-arm collision detection so the next defender—including a Guardian—can parry this reflected attack too.
+ p.progress=0;p.notified=false;p.travel=1.8;
  p.eq.label+=' · OLD PATH ERASED · PARRIED BACK TO SENDER';
  $('equation').textContent=p.eq.fullEquation||p.eq.label;
  $('equationBy').textContent=defender.name+' curved the line around them and sent it back to '+attacker.name+' · parry ready in 2 rounds';
