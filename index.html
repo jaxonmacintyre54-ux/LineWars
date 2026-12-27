@@ -12,7 +12,7 @@
 <body><main>
 <div class="top"><div><h1>LINE WARS</h1><div class="sub">Stationary agents. Adaptive equations. Two teams. One battlefield.</div></div><div class="status" id="status">● READY</div></div>
 <div class="controls"><button class="primary" id="start">▶ Start battle</button><button id="step">Step</button><button id="reset">Reset</button><button id="loadLLM">Load local LLM</button><span id="llmStatus"><small>LLM: not loaded</small></span><label>Speed <select id="speed"><option>1</option><option>2</option><option selected>5</option><option>10</option><option>25</option><option>100</option></select>×</label><label>Agents/team <select id="count"><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label></div>
-<div class="layout"><section><canvas id="field" width="640" height="420"></canvas><div class="hint">Each living AI takes turns attacking. The line travels across the field instead of appearing instantly. Defenders can redirect only the part that has not travelled yet, so the old path stays fixed. Load the optional local LLM for generated team conversations. The LLM is unloaded automatically when you press Start, freeing its GPU memory for the battle. Each AI locks onto one random opponent until that opponent is eliminated. Each AI invents an 80–500-term Fourier curve: smooth bends, sharp spikes, dramatic loops around the target, or detours weaving around other opponents. The full path is precomputed before launch.</div></section>
+<div class="layout"><section><canvas id="field" width="640" height="420"></canvas><div class="hint">Each living AI takes turns attacking. The line travels across the field instead of appearing instantly. Defenders can redirect only the part that has not travelled yet, so the old path stays fixed. Load the optional local LLM for generated team conversations. The LLM is unloaded automatically when you press Start, freeing its GPU memory for the battle. Each AI locks onto one random opponent until that opponent is eliminated. Each attack randomly chooses from 10 clearly visible path styles: S-curves, waves, spikes, loops, double loops, figure-eights, weaving detours around opponents, slaloms, hook turns, and spiral finishes. Each path also uses an 80–500-term Fourier series and is precomputed before launch.</div></section>
 <aside class="side">
 <div class="panel"><h2>TEAM STATUS</h2><div class="team"><div class="teamcol blue"><b style="color:var(--blue)">BLUE</b><div id="blueList"></div></div><div class="teamcol red"><b style="color:var(--red)">RED</b><div id="redList"></div></div></div></div>
 <div class="panel"><h2>ACTIVE EQUATION</h2><div id="equation" style="font:12px/1.55 monospace;overflow-wrap:anywhere;color:#bfe0ff">No active line</div><small id="equationBy">Waiting for first attack</small></div>
@@ -36,28 +36,49 @@ function speak(a,msg){if(!a)return;a.bubble=String(msg).slice(0,64);a.bubbleUnti
 const taunts={blue:['Your equations are embarrassing.','I saw that coming three turns ago.','My curve is already on its way.','Try plotting a way out of this.'],red:['Is that your best function?','I could solve you in my sleep.','Nice curve. Shame if it missed.','My team owns this graph.']};
 function fallbackTalk(a,target){const ally=alive(a.team).find(x=>x!==a)||a;speak(a,target.name+', track this curve. I picked your coordinates.');speak(ally,'I am watching their response. Keep pressure on.');speak(target,'Big talk. I will read the path before it gets here.');}
 function equationFor(a,t){
- const dx=t.x-a.x,dy=t.y-a.y,len=Math.hypot(dx,dy)||1,nx=-dy/len,ny=dx/len;
- const termCount=80+Math.floor(Math.random()*421),coeff=Array.from({length:termCount},(_,i)=>.035*Math.sin(a.phase+turn*(.013+i*.0007)+i*1.71)/(1+Math.log1p(i)*.16));
- const styles=['CURVY','SPIKY','SHOW-OFF LOOP','WEAVING DETOUR'];const style=styles[Math.floor(Math.random()*styles.length)];
+ const dx=t.x-a.x,dy=t.y-a.y,len=Math.hypot(dx,dy)||1,nx=-dy/len,ny=dx/len,tx=dx/len,ty=dy/len;
+ const termCount=80+Math.floor(Math.random()*421);
+ const coeff=Array.from({length:termCount},(_,i)=>.035*Math.sin(a.phase+turn*(.013+i*.0007)+i*1.71)/(1+Math.log1p(i)*.16));
+ const styles=['SMOOTH S-CURVE','WAVE RIDER','SPIKE ZIGZAG','SHOW-OFF LOOP','DOUBLE LOOP','FIGURE EIGHT','WEAVING DETOUR','SLALOM','HOOK TURN','SPIRAL FINISH'];
+ const style=styles[Math.floor(Math.random()*styles.length)];
  const obstacles=agents.filter(o=>o.alive&&o!==a&&o!==t);
- const samples=new Array(241);
+ let weave=[];
+ if(style==='WEAVING DETOUR'||style==='SLALOM'){
+  weave=obstacles.map(o=>{const q=((o.x-a.x)*dx+(o.y-a.y)*dy)/(len*len);return {o,q,side:Math.sign((o.x-a.x)*nx+(o.y-a.y)*ny)||((Math.random()<.5)?-1:1)};}).filter(v=>v.q>.12&&v.q<1.12).sort((u,v)=>u.q-v.q);
+  if(!weave.length)weave=[{o:{x:a.x+dx*.72+nx*.2,y:a.y+dy*.72+ny*.2},q:.72,side:1}];
+ }
+ const samples=new Array(321);
  for(let j=0;j<samples.length;j++){
-  const q=j/(samples.length-1);let wave=0;
+  const q=j/(samples.length-1),fade=Math.sin(Math.PI*q);
+  let off=0,along=0,wave=0;
   for(let k=1;k<=termCount;k++)wave+=coeff[k-1]*Math.sin(k*Math.PI*q);
-  let offset=0;
-  if(style==='CURVY')offset=1.15*Math.sin(q*Math.PI*4+a.phase)*Math.sin(Math.PI*q);
-  if(style==='SPIKY'){const z=(q*12)%1;offset=(z<.5?z*4-1:3-z*4)*1.05*Math.sin(Math.PI*q);}
-  if(style==='SHOW-OFF LOOP'&&q>=.56){const u=(q-.56)/.44,rad=1.25*Math.sin(Math.PI*u);offset+=rad*Math.cos(u*Math.PI*2);const along=rad*Math.sin(u*Math.PI*2);samples[j]={x:a.x+dx*q+nx*(offset+wave),y:a.y+dy*q+ny*(offset+wave)};samples[j].x+=(-dx/len)*along;samples[j].y+=(-dy/len)*along;continue;}
-  if(style==='WEAVING DETOUR')for(const o of obstacles){const ox=o.x-a.x,oy=o.y-a.y,at=(ox*dx+oy*dy)/(len*len),closestX=a.x+dx*at,closestY=a.y+dy*at,dist=Math.hypot(o.x-closestX,o.y-closestY);if(at>.08&&at<.94&&dist<2.6)offset+=Math.sign((o.x-closestX)*nx+(o.y-closestY)*ny||1)*2.2*Math.exp(-Math.pow((q-at)/.095,2));}
-  offset+=wave*.22;
-  samples[j]={x:a.x+dx*q+nx*offset,y:a.y+dy*q+ny*offset};
+  if(style==='SMOOTH S-CURVE')off=2.1*Math.sin(2*Math.PI*q)*fade;
+  else if(style==='WAVE RIDER')off=1.45*Math.sin(7*Math.PI*q+a.phase)*fade;
+  else if(style==='SPIKE ZIGZAG'){const z=(q*14)%1;off=(z<.5?z*4-1:3-z*4)*1.65*fade;}
+  else if(style==='SHOW-OFF LOOP'||style==='DOUBLE LOOP'){
+   const begin=style==='SHOW-OFF LOOP'?.35:.25,finish=style==='SHOW-OFF LOOP'?.83:.88;
+   if(q>=begin&&q<=finish){const u=(q-begin)/(finish-begin),turns=style==='SHOW-OFF LOOP'?1:2,ang=2*Math.PI*turns*u,radius=1.65;
+    along=radius*(Math.cos(ang)-1);off=radius*Math.sin(ang);}
+  }else if(style==='FIGURE EIGHT'){
+   const u=q*2*Math.PI;along=1.35*Math.sin(u)*fade;off=1.65*Math.sin(2*u)*fade;
+  }else if(style==='WEAVING DETOUR'||style==='SLALOM'){
+   for(let i=0;i<weave.length;i++){const v=weave[i],amp=style==='WEAVING DETOUR'?3.0:2.45,width=style==='WEAVING DETOUR'?.075:.055;off+=v.side*amp*Math.exp(-Math.pow((q-v.q)/width,2));}
+  }else if(style==='HOOK TURN'){
+   const u=Math.max(0,Math.min(1,(q-.55)/.35));off= q>.55?3.1*Math.sin(Math.PI*u):0;
+   along=q>.55?-1.1*Math.sin(Math.PI*u):0;
+  }else if(style==='SPIRAL FINISH'){
+   const u=Math.max(0,Math.min(1,(q-.42)/.5)),ang=u*Math.PI*4,radius=1.9*(1-u);
+   off=radius*Math.sin(ang);along=radius*(Math.cos(ang)-1);
+  }
+  off+=wave*.10;
+  samples[j]={x:a.x+dx*q+nx*off+tx*along,y:a.y+dy*q+ny*off+ty*along};
  }
  const point=q=>{const at=Math.max(0,Math.min(1,q))*(samples.length-1),i=Math.min(samples.length-2,Math.floor(at)),u=at-i,p=samples[i],n=samples[i+1];return {x:p.x*(1-u)+n.x*u,y:p.y*(1-u)+n.y*u};};
  const preview=coeff.slice(0,3).map((v,i)=>(v>=0?' + ':' − ')+Math.abs(v).toFixed(4)+'sin('+(i+1)+'πt)').join('');
- const label=style+' PATH · '+termCount+'-TERM FOURIER SERIES · Σ(k=1…'+termCount+') cₖsin(kπt) · first terms:'+preview+' …';
+ const label=style+' · '+termCount+'-TERM FOURIER SERIES · Σ(k=1…'+termCount+') cₖsin(kπt) · first terms:'+preview+' …';
  return {point,label,termCount,style};
 }
-function attack(a,dialogue){const foes=alive(a.team==='blue'?'red':'blue');if(!foes.length)return;let target=foes.find(x=>x.id===a.targetId);if(!target){target=foes[Math.floor(Math.random()*foes.length)];a.targetId=target.id;speak(a,'I am locking onto '+target.name+'. I will stay on this target until they are out.');}const eq=equationFor(a,target);evals++;$('equation').textContent=eq.label;$('equationBy').textContent=a.name+' ('+a.team.toUpperCase()+') → '+target.name+' · LOCKED TARGET';(dialogue&&dialogue.length?dialogue.forEach(d=>speak(d.speaker,d.message)):fallbackTalk(a,target));speak(a,'I made a '+eq.style+' with '+eq.termCount+' terms. Watch this path!');projectiles.push({from:a,target,eq,progress:0,notified:false,done:false,travel:1.8,bendStart:null,bendAmount:0});log(a.name+' launches a long-form curve toward '+target.name+'.');}
+function attack(a,dialogue){const foes=alive(a.team==='blue'?'red':'blue');if(!foes.length)return;let target=foes.find(x=>x.id===a.targetId);if(!target){target=foes[Math.floor(Math.random()*foes.length)];a.targetId=target.id;speak(a,'I am locking onto '+target.name+'. I will stay on this target until they are out.');}const eq=equationFor(a,target);evals++;$('equation').textContent=eq.label;$('equationBy').textContent=a.name+' ('+a.team.toUpperCase()+') → '+target.name+' · LOCKED TARGET';(dialogue&&dialogue.length?dialogue.forEach(d=>speak(d.speaker,d.message)):fallbackTalk(a,target));speak(a,'I made a '+eq.style+' with '+eq.termCount+' terms. Watch this path!');projectiles.push({from:a,target,eq,progress:0,notified:false,done:false,travel:1.8,bendStart:null,bendAmount:0});log(a.name+' launches a '+eq.style+' path toward '+target.name+'.');}
 async function generateDialogue(a){if(!llmEngine||llmBusy)return;llmBusy=true;try{const roster=agents.filter(x=>x.alive).map(x=>x.name+' ('+x.team+') HP'+x.hp).join(', '),recent=chats.slice(0,3).map(x=>x.name+': '+x.msg).join('\n');const r=await llmEngine.chat.completions.create({messages:[{role:'system',content:'Write 2 or 3 short playful lines of dialogue for characters in a math-line strategy game. Include a reply or teammate reaction. Keep it friendly, nonviolent, and concise. Return only JSON: {"dialogue":[{"speaker":"name","message":"line"}]}.'},{role:'user',content:'Living roster: '+roster+'\nRecent conversation:\n'+recent+'\nContinue the conversation.'}],temperature:.8,max_tokens:72});const raw=r.choices?.[0]?.message?.content||'',m=raw.match(/\{[\s\S]*\}/);if(m){const o=JSON.parse(m[0]);const lines=(o.dialogue||[]).map(d=>({speaker:agents.find(x=>x.alive&&x.name.toLowerCase()===String(d.speaker).toLowerCase()),message:String(d.message||'').slice(0,120)})).filter(d=>d.speaker);llmQueue.push(...lines.slice(0,3));llmQueue=llmQueue.slice(-6);}}catch(e){$('llmStatus').textContent='LLM ready · using fallback lines';}finally{llmBusy=false;}}
 async function loadLocalLLM(){if(llmEngine||llmLoading)return;llmLoading=true;$('loadLLM').disabled=true;$('llmStatus').textContent='LLM: loading Qwen 0.5B… pause battle for best results';try{if(!navigator.gpu)throw Error('WebGPU is unavailable in this browser.');const mod=await import('https://esm.run/@mlc-ai/web-llm');llmEngine=await mod.CreateMLCEngine('Qwen2.5-0.5B-Instruct-q4f16_1-MLC',{initProgressCallback:p=>$('llmStatus').textContent='LLM: '+(p.text||'loading…')});$('llmStatus').textContent='LLM ready · unloads automatically before battle';$('loadLLM').textContent='LLM loaded';}catch(e){$('llmStatus').textContent='LLM unavailable: '+e.message;$('loadLLM').disabled=false;log('Local LLM could not load: '+e.message);}finally{llmLoading=false;}}
 function stepCore(){if(winner||!running&&tickBusy)return;if(tickBusy)return;tickBusy=true;try{turn++;agents.forEach(a=>{if(a.cool>0)a.cool--;});const a=nextActor();if(a){nextIndex=(agents.indexOf(a)+1)%agents.length;const cached=llmQueue.splice(0,3);attack(a,cached);llmAttackCount++;/* LLM inference is intentionally kept out of live battles. WebGPU inference can starve rendering on phones. */}const b=alive('blue').length,r=alive('red').length;if(!b||!r){winner=b?'BLUE':'RED';running=false;clearInterval(timer);$('start').textContent='▶ Start battle';$('status').textContent='🏆 '+winner+' TEAM WINS';log(winner+' team wins!');}update();draw();}finally{tickBusy=false;}}
