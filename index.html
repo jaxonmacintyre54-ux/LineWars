@@ -12,7 +12,7 @@
 <body><main>
 <div class="top"><div><h1>LINE WARS</h1><div class="sub">Stationary agents. Adaptive equations. Two teams. One battlefield.</div></div><div class="status" id="status">● READY</div></div>
 <div class="controls"><button class="primary" id="start">▶ Start battle</button><button id="step">Step</button><button id="reset">Reset</button><button id="loadLLM">Load local LLM</button><span id="llmStatus"><small>LLM: not loaded</small></span><label>Speed <select id="speed"><option>1</option><option>2</option><option selected>5</option><option>10</option><option>25</option><option>100</option></select>×</label><label>Agents/team <select id="count"><option>2</option><option selected>3</option><option>4</option><option>5</option></select></label></div>
-<div class="layout"><section><canvas id="field" width="640" height="420"></canvas><div class="hint">Each living AI takes turns attacking. The line travels across the field instead of appearing instantly. Defenders can redirect only the part that has not travelled yet, so the old path stays fixed. Load the optional local LLM for generated team conversations. The LLM is unloaded automatically when you press Start, freeing its GPU memory for the battle. Each AI locks onto one random opponent until that opponent is eliminated. Each attack randomly chooses from 10 clearly visible path styles: S-curves, waves, spikes, loops, double loops, figure-eights, weaving detours around opponents, slaloms, hook turns, and spiral finishes. Each path also uses an 80–500-term Fourier series and is precomputed before launch.</div></section>
+<div class="layout"><section><canvas id="field" width="640" height="420"></canvas><div class="hint">Each living AI takes turns attacking. The line travels across the field instead of appearing instantly. Defenders can redirect only the part that has not travelled yet, so the old path stays fixed. Load the optional local LLM for generated team conversations. The LLM is unloaded automatically when you press Start, freeing its GPU memory for the battle. Each AI locks onto one random opponent until that opponent is eliminated. Each AI knows every opponent's center coordinates and collision radius. Before launching, it calculates and samples the full equation, predicts the route's length, and checks clearance against other agents. It can choose from 32 path styles, including 20 extra show-off patterns, target-surrounding orbits sized using the target's radius, loops, corkscrews, helixes, slaloms, ribbons, and sweeping arcs. Every path also has an 80–500-term Fourier series and is precomputed before launch.</div></section>
 <aside class="side">
 <div class="panel"><h2>TEAM STATUS</h2><div class="team"><div class="teamcol blue"><b style="color:var(--blue)">BLUE</b><div id="blueList"></div></div><div class="teamcol red"><b style="color:var(--red)">RED</b><div id="redList"></div></div></div></div>
 <div class="panel"><h2>ACTIVE EQUATION</h2><div id="equation" style="font:12px/1.55 monospace;overflow-wrap:anywhere;color:#bfe0ff">No active line</div><small id="equationBy">Waiting for first attack</small></div>
@@ -28,7 +28,7 @@ let agents=[],turn=0,hits=0,dodges=0,evals=0,running=false,tickBusy=false,timer=
 let llmEngine=null,llmLoading=false,llmBusy=false,llmQueue=[],llmAttackCount=0;
 const px=x=>(x-bounds.xmin)/20*W,py=y=>H-(y-bounds.ymin)/13*H,wx=x=>bounds.xmin+x/W*20;
 const alive=t=>agents.filter(a=>a.team===t&&a.alive);
-function makeAgents(){agents=[];const n=+$('count').value,names=['Ada','Turing','Noether','Gauss','Euler'];for(const team of ['blue','red'])for(let i=0;i<n;i++)agents.push({id:team[0].toUpperCase()+(i+1),name:names[i],team,x:team==='blue'?-7.3:7.3,y:(i-(n-1)/2)*3.2,hp:3,alive:true,cool:0,defender:i===n-1,phase:Math.random()*6.28,color:team==='blue'?'#43a5ff':'#ff5e70'});}
+function makeAgents(){agents=[];const n=+$('count').value,names=['Ada','Turing','Noether','Gauss','Euler'];for(const team of ['blue','red'])for(let i=0;i<n;i++)agents.push({id:team[0].toUpperCase()+(i+1),name:names[i],team,x:team==='blue'?-7.3:7.3,y:(i-(n-1)/2)*3.2,hp:3,alive:true,cool:0,defender:i===n-1,phase:Math.random()*6.28,radius:.62,color:team==='blue'?'#43a5ff':'#ff5e70'});}
 function nextActor(){for(let i=0;i<agents.length;i++){const a=agents[(nextIndex+i)%agents.length];if(a.alive)return a;}return null;}
 function log(s){logs.unshift('T'+String(turn).padStart(3,'0')+'  '+s);logs=logs.slice(0,60);$('log').innerHTML=logs.map(x=>'<div>'+esc(x)+'</div>').join('');}
 function esc(s){return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');}
@@ -39,7 +39,7 @@ function equationFor(a,t){
  const dx=t.x-a.x,dy=t.y-a.y,len=Math.hypot(dx,dy)||1,nx=-dy/len,ny=dx/len,tx=dx/len,ty=dy/len;
  const termCount=80+Math.floor(Math.random()*421);
  const coeff=Array.from({length:termCount},(_,i)=>.035*Math.sin(a.phase+turn*(.013+i*.0007)+i*1.71)/(1+Math.log1p(i)*.16));
- const styles=['SMOOTH S-CURVE','WAVE RIDER','SPIKE ZIGZAG','SHOW-OFF LOOP','DOUBLE LOOP','FIGURE EIGHT','WEAVING DETOUR','SLALOM','HOOK TURN','SPIRAL FINISH','TARGET SURROUND','DOUBLE SURROUND'];
+ const styles=['SMOOTH S-CURVE','WAVE RIDER','SPIKE ZIGZAG','SHOW-OFF LOOP','DOUBLE LOOP','FIGURE EIGHT','WEAVING DETOUR','SLALOM','HOOK TURN','SPIRAL FINISH','TARGET SURROUND','DOUBLE SURROUND','WIDE ARC','REVERSE ARC','TRIPLE WAVE','TIGHT WAVE','CORKSCREW','ORBITAL APPROACH','CRESCENT','DIAMOND SWEEP','TRIANGLE LOOP','HEARTBEAT','RIBBON TWIST','OFFSET SNAKE','BOUNCING ARC','DOUBLE HOOK','WIDE SLALOM','PINBALL','COMET TAIL','HELIX','SIDEWINDER','PULSE ZIGZAG'];
  const style=styles[Math.floor(Math.random()*styles.length)];
  const obstacles=agents.filter(o=>o.alive&&o!==a&&o!==t);
  let weave=[];
@@ -53,7 +53,7 @@ function equationFor(a,t){
   let off=0,along=0,wave=0;
   for(let k=1;k<=termCount;k++)wave+=coeff[k-1]*Math.sin(k*Math.PI*q);
   if(style==='TARGET SURROUND'||style==='DOUBLE SURROUND'){
-   const join=.56,turns=style==='TARGET SURROUND'?1.35:2.25,radius=1.85;
+   const join=.56,turns=style==='TARGET SURROUND'?1.35:2.25,radius=(t.radius||.62)+.85;
    if(q<join){const u=q/join,ease=u*u*(3-2*u);samples[j]={x:a.x+(t.x+radius-a.x)*ease,y:a.y+(t.y-a.y)*ease};continue;}
    const u=(q-join)/(1-join),ang=2*Math.PI*turns*u,rad=radius*(1-u);
    samples[j]={x:t.x+rad*Math.cos(ang),y:t.y+rad*Math.sin(ang)};continue;
@@ -69,7 +69,27 @@ function equationFor(a,t){
    const u=q*2*Math.PI;along=1.35*Math.sin(u)*fade;off=1.65*Math.sin(2*u)*fade;
   }else if(style==='WEAVING DETOUR'||style==='SLALOM'){
    for(let i=0;i<weave.length;i++){const v=weave[i],amp=style==='WEAVING DETOUR'?3.0:2.45,width=style==='WEAVING DETOUR'?.075:.055;off+=v.side*amp*Math.exp(-Math.pow((q-v.q)/width,2));}
-  }else if(style==='HOOK TURN'){
+  }else if(style==='WIDE ARC'){off=3.0*Math.sin(Math.PI*q)*fade;}
+  else if(style==='REVERSE ARC'){off=-3.0*Math.sin(Math.PI*q)*fade;}
+  else if(style==='TRIPLE WAVE'){off=2.0*Math.sin(6*Math.PI*q)*fade;}
+  else if(style==='TIGHT WAVE'){off=1.0*Math.sin(13*Math.PI*q+a.phase)*fade;}
+  else if(style==='CORKSCREW'){const u=Math.max(0,Math.min(1,(q-.12)/.76)),ang=u*Math.PI*6,rad=1.35*(1-u);off=rad*Math.sin(ang);along=rad*(Math.cos(ang)-1);}
+  else if(style==='ORBITAL APPROACH'){const u=Math.max(0,Math.min(1,(q-.48)/.48)),ang=u*Math.PI*2.5,rad=1.5*(1-u);off=rad*Math.sin(ang);along=rad*(Math.cos(ang)-1);}
+  else if(style==='CRESCENT'){off=2.5*Math.sin(Math.PI*q)*Math.sin(Math.PI*q/2);}
+  else if(style==='DIAMOND SWEEP'){const z=q<.5?q*2:(1-q)*2;off=(q<.5?1:-1)*2.5*z;}
+  else if(style==='TRIANGLE LOOP'){const u=(q*3)%1;off=(u<.5?u*4-1:3-u*4)*1.8*fade;}
+  else if(style==='HEARTBEAT'){off=2.2*Math.sin(2*Math.PI*q)*Math.abs(Math.sin(4*Math.PI*q))*fade;}
+  else if(style==='RIBBON TWIST'){off=2.0*Math.sin(4*Math.PI*q)*fade;along=1.15*Math.sin(2*Math.PI*q)*fade;}
+  else if(style==='OFFSET SNAKE'){off=2.0*Math.sin(5*Math.PI*q+.8)*fade+0.65*Math.sin(11*Math.PI*q)*fade;}
+  else if(style==='BOUNCING ARC'){off=2.5*Math.abs(Math.sin(3*Math.PI*q))*fade;}
+  else if(style==='DOUBLE HOOK'){const u=Math.max(0,Math.min(1,(q-.28)/.62));off=2.2*Math.sin(2*Math.PI*u)*fade;along=1.0*Math.sin(4*Math.PI*u)*fade;}
+  else if(style==='WIDE SLALOM'){off=3.0*Math.sin(5*Math.PI*q)*fade;}
+  else if(style==='PINBALL'){off=2.4*Math.sin(8*Math.PI*q)*fade;along=1.1*Math.sin(4*Math.PI*q)*fade;}
+  else if(style==='COMET TAIL'){off=2.8*Math.sin(Math.PI*q)*Math.exp(-1.4*q);along=-.7*Math.sin(Math.PI*q)*fade;}
+  else if(style==='HELIX'){const u=q,ang=u*Math.PI*8,rad=1.6*Math.sin(Math.PI*u);off=rad*Math.sin(ang);along=rad*(Math.cos(ang)-1);}
+  else if(style==='SIDEWINDER'){off=2.1*Math.sin(9*Math.PI*q+a.phase)*fade;along=.7*Math.sin(3*Math.PI*q)*fade;}
+  else if(style==='PULSE ZIGZAG'){off=2.3*Math.sign(Math.sin(7*Math.PI*q))*Math.pow(Math.abs(Math.sin(7*Math.PI*q)),.45)*fade;}
+  else if(style==='HOOK TURN'){
    const u=Math.max(0,Math.min(1,(q-.55)/.35));off= q>.55?3.1*Math.sin(Math.PI*u):0;
    along=q>.55?-1.1*Math.sin(Math.PI*u):0;
   }else if(style==='SPIRAL FINISH'){
@@ -80,11 +100,17 @@ function equationFor(a,t){
   samples[j]={x:a.x+dx*q+nx*off+tx*along,y:a.y+dy*q+ny*off+ty*along};
  }
  const point=q=>{const at=Math.max(0,Math.min(1,q))*(samples.length-1),i=Math.min(samples.length-2,Math.floor(at)),u=at-i,p=samples[i],n=samples[i+1];return {x:p.x*(1-u)+n.x*u,y:p.y*(1-u)+n.y*u};};
+ // The planner evaluates its complete sampled trajectory against every known opponent's collision radius.
+ let minClearance=Infinity,nearest=null,pathLength=0;
+ for(let i=1;i<samples.length;i++){pathLength+=Math.hypot(samples[i].x-samples[i-1].x,samples[i].y-samples[i-1].y);}
+ for(const o of obstacles){for(const p of samples){const clearance=Math.hypot(p.x-o.x,p.y-o.y)-(a.radius+o.radius);if(clearance<minClearance){minClearance=clearance;nearest=o;}}}
+ if(!nearest)minClearance=99;
  const preview=coeff.slice(0,3).map((v,i)=>(v>=0?' + ':' − ')+Math.abs(v).toFixed(4)+'sin('+(i+1)+'πt)').join('');
  const label=style+' · '+termCount+'-TERM FOURIER SERIES · Σ(k=1…'+termCount+') cₖsin(kπt) · first terms:'+preview+' …';
- return {point,label,termCount,style};
+ const prediction='Predicted path length '+pathLength.toFixed(1)+' units; target radius '+(t.radius||.62).toFixed(2)+'; '+(nearest?'nearest other agent '+nearest.name+' clearance '+minClearance.toFixed(2):'no other agents in path');
+ return {point,label,termCount,style,prediction,minClearance,targetRadius:t.radius||.62,pathLength};
 }
-function attack(a,dialogue){const foes=alive(a.team==='blue'?'red':'blue');if(!foes.length)return;let target=foes.find(x=>x.id===a.targetId);if(!target){target=foes[Math.floor(Math.random()*foes.length)];a.targetId=target.id;speak(a,'Target locked: '+target.name+' at X '+target.x.toFixed(1)+', Y '+target.y.toFixed(1)+'. I know your coordinates.');}const eq=equationFor(a,target);evals++;$('equation').textContent=eq.label;$('equationBy').textContent=a.name+' ('+a.team.toUpperCase()+') → '+target.name+' · TARGET COORDINATES: ('+target.x.toFixed(1)+', '+target.y.toFixed(1)+')';(dialogue&&dialogue.length?dialogue.forEach(d=>speak(d.speaker,d.message)):fallbackTalk(a,target));speak(a,'I made a '+eq.style+' with '+eq.termCount+' terms. Watch this path!');projectiles.push({from:a,target,eq,progress:0,notified:false,done:false,travel:1.8,bendStart:null,bendAmount:0});log(a.name+' launches a '+eq.style+' path toward '+target.name+' at ('+target.x.toFixed(1)+', '+target.y.toFixed(1)+').');}
+function attack(a,dialogue){const foes=alive(a.team==='blue'?'red':'blue');if(!foes.length)return;let target=foes.find(x=>x.id===a.targetId);if(!target){target=foes[Math.floor(Math.random()*foes.length)];a.targetId=target.id;speak(a,'Target locked: '+target.name+' at X '+target.x.toFixed(1)+', Y '+target.y.toFixed(1)+'. I know your coordinates.');}const eq=equationFor(a,target);evals++;$('equation').textContent=eq.label;$('equationBy').textContent=a.name+' ('+a.team.toUpperCase()+') → '+target.name+' · CENTER ('+target.x.toFixed(1)+', '+target.y.toFixed(1)+') · RADIUS '+eq.targetRadius.toFixed(2)+' · '+eq.prediction;(dialogue&&dialogue.length?dialogue.forEach(d=>speak(d.speaker,d.message)):fallbackTalk(a,target));speak(a,'I made a '+eq.style+' with '+eq.termCount+' terms. Watch this path!');projectiles.push({from:a,target,eq,progress:0,notified:false,done:false,travel:1.8,bendStart:null,bendAmount:0});log(a.name+' calculates '+eq.style+' toward '+target.name+' at ('+target.x.toFixed(1)+', '+target.y.toFixed(1)+'), radius '+eq.targetRadius.toFixed(2)+'. '+eq.prediction+'.');}
 async function generateDialogue(a){if(!llmEngine||llmBusy)return;llmBusy=true;try{const roster=agents.filter(x=>x.alive).map(x=>x.name+' ('+x.team+') HP'+x.hp).join(', '),recent=chats.slice(0,3).map(x=>x.name+': '+x.msg).join('\n');const r=await llmEngine.chat.completions.create({messages:[{role:'system',content:'Write 2 or 3 short playful lines of dialogue for characters in a math-line strategy game. Include a reply or teammate reaction. Keep it friendly, nonviolent, and concise. Return only JSON: {"dialogue":[{"speaker":"name","message":"line"}]}.'},{role:'user',content:'Living roster: '+roster+'\nRecent conversation:\n'+recent+'\nContinue the conversation.'}],temperature:.8,max_tokens:72});const raw=r.choices?.[0]?.message?.content||'',m=raw.match(/\{[\s\S]*\}/);if(m){const o=JSON.parse(m[0]);const lines=(o.dialogue||[]).map(d=>({speaker:agents.find(x=>x.alive&&x.name.toLowerCase()===String(d.speaker).toLowerCase()),message:String(d.message||'').slice(0,120)})).filter(d=>d.speaker);llmQueue.push(...lines.slice(0,3));llmQueue=llmQueue.slice(-6);}}catch(e){$('llmStatus').textContent='LLM ready · using fallback lines';}finally{llmBusy=false;}}
 async function loadLocalLLM(){if(llmEngine||llmLoading)return;llmLoading=true;$('loadLLM').disabled=true;$('llmStatus').textContent='LLM: loading Qwen 0.5B… pause battle for best results';try{if(!navigator.gpu)throw Error('WebGPU is unavailable in this browser.');const mod=await import('https://esm.run/@mlc-ai/web-llm');llmEngine=await mod.CreateMLCEngine('Qwen2.5-0.5B-Instruct-q4f16_1-MLC',{initProgressCallback:p=>$('llmStatus').textContent='LLM: '+(p.text||'loading…')});$('llmStatus').textContent='LLM ready · unloads automatically before battle';$('loadLLM').textContent='LLM loaded';}catch(e){$('llmStatus').textContent='LLM unavailable: '+e.message;$('loadLLM').disabled=false;log('Local LLM could not load: '+e.message);}finally{llmLoading=false;}}
 function stepCore(){if(winner||!running&&tickBusy)return;if(tickBusy)return;tickBusy=true;try{turn++;agents.forEach(a=>{if(a.cool>0)a.cool--;});const a=nextActor();if(a){nextIndex=(agents.indexOf(a)+1)%agents.length;const cached=llmQueue.splice(0,3);attack(a,cached);llmAttackCount++;/* LLM inference is intentionally kept out of live battles. WebGPU inference can starve rendering on phones. */}const b=alive('blue').length,r=alive('red').length;if(!b||!r){winner=b?'BLUE':'RED';running=false;clearInterval(timer);$('start').textContent='▶ Start battle';$('status').textContent='🏆 '+winner+' TEAM WINS';log(winner+' team wins!');}update();draw();}finally{tickBusy=false;}}
