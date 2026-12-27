@@ -346,7 +346,7 @@ function chooseWallSafeEquation(a,target){
    if(usedEquationFingerprints.has(fingerprint))continue;
    let length=0;for(let j=1;j<candidate.samples.length;j++)length+=Math.hypot(candidate.samples[j].x-candidate.samples[j-1].x,candidate.samples[j].y-candidate.samples[j-1].y);
    const safe=memory.safeStyles[style]||0,blocked=memory.blockedStyles[style]||0,learned=(safe+1)/(safe+blocked+2);
-   const score=learned*8-length*.009+(style===a.lastSafeStyle?.12:0)+Math.random()*.015;
+   const webStyleBonus=a.personality==='WEBBER'?(style==='WEB FUNCTION'?.75:['LATTICE','SPIRAL BRAID','FAN BURST','DOUBLE FAN','WAVE FOLD'].includes(style)?.28:0):0;const score=learned*8-length*.009+(style===a.lastSafeStyle?.12:0)+webStyleBonus+Math.random()*.015;
    if(score>bestScore){bestScore=score;best=candidate;best.fingerprint=fingerprint;}
   }
  }
