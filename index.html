@@ -325,67 +325,60 @@ function equationFingerprint(eq){
 }
 function pretrainWallAvoidance(){
  const styles=['SMOOTH S-CURVE','WAVE RIDER','SPIKE ZIGZAG','SHOW-OFF LOOP','DOUBLE LOOP','FIGURE EIGHT','WEAVING DETOUR','SLALOM','HOOK TURN','SPIRAL FINISH','TARGET SURROUND','DOUBLE SURROUND','WIDE ARC','REVERSE ARC','TRIPLE WAVE','TIGHT WAVE','CORKSCREW','ORBITAL APPROACH','CRESCENT','DIAMOND SWEEP','TRIANGLE LOOP','HEARTBEAT','RIBBON TWIST','OFFSET SNAKE','BOUNCING ARC','DOUBLE HOOK','WIDE SLALOM','PINBALL','COMET TAIL','HELIX','SIDEWINDER','PULSE ZIGZAG','STRAIGHT SHOT','PARABOLA','V-BOUNCE','RECTANGULAR DETOUR','STAIRCASE','WIDE U-TURN','NEEDLE TURN','DIAGONAL CUT','FLATLINE','TRIANGULAR ROUTE','DOUBLE BACK','S-CORNER','SUSPENSION BRIDGE','HOOKED RETURN','FAN BURST','DOUBLE FAN','WAVE FOLD','CROWN ARC','SPIRAL BRAID','LATTICE','SHARP SWITCHBACK','SINE BURST','CUBIC LOOP','WIDE FIGURE EIGHT','TWIN PARABOLA','NEEDLE SPIRAL','ORBITAL S','WEB FUNCTION'];
- let tested=0,safeTotal=0,blockedTotal=0;
+ let tested=0,safeTotal=0,blockedTotal=0,pairs=0;
  for(const a of agents){
-  const memory=a.wallPolicy={safeStyles:{},blockedStyles:{},shots:0,pretrained:true,trainingSamples:0,trainedStyles:styles.length};
+  const memory=a.wallPolicy={safeStyles:{},blockedStyles:{},shots:0,pretrained:true,trainingSamples:0,trainedStyles:styles.length,cache:{}};
   const foes=alive(a.team==='blue'?'red':'blue');
   for(const target of foes){
+   pairs++;const pool=[];
    for(const style of styles){
-    let styleSafe=0,styleBlocked=0;
-    for(let trial=0;trial<8;trial++){
-     const candidate=equationFor(a,target,style),collision=wallCollisionProgress(candidate);
-     memory.trainingSamples++;tested++;
-     if(collision!==null){styleBlocked++;blockedTotal++;}else{styleSafe++;safeTotal++;}
+    let best=null;
+    for(let trial=0;trial<2;trial++){
+     let candidate=equationFor(a,target,style);
+     if(wallCollisionProgress(candidate)!==null){
+      const planned=planWallAwareEquation(()=>candidate,a,target);
+      candidate=planned.eq;
+     }
+     tested++;memory.trainingSamples++;
+     if(candidate&&wallCollisionProgress(candidate)===null){
+      safeTotal++;memory.safeStyles[style]=(memory.safeStyles[style]||0)+1;
+      let length=0;for(let j=1;j<candidate.samples.length;j++)length+=Math.hypot(candidate.samples[j].x-candidate.samples[j-1].x,candidate.samples[j].y-candidate.samples[j-1].y);
+      if(!best||length<best.length)best={style,eq:candidate,length};
+     }else{blockedTotal++;memory.blockedStyles[style]=(memory.blockedStyles[style]||0)+1;}
     }
-    memory.safeStyles[style]=styleSafe;memory.blockedStyles[style]=styleBlocked;
+    if(best)pool.push(best);
    }
+   if(!pool.length){
+    const direct=equationFor(a,target,'STRAIGHT SHOT'),planned=planWallAwareEquation(()=>direct,a,target);
+    if(planned.eq&&wallCollisionProgress(planned.eq)===null)pool.push({style:'SAFE ROUTE',eq:planned.eq,length:planned.eq.pathLength||0});
+   }
+   memory.cache[target.id]=pool;
   }
  }
- return{tested,safeTotal,blockedTotal,styles:60};
+ return{tested,safeTotal,blockedTotal,styles:styles.length,pairs};
 }
 function chooseWallSafeEquation(a,target){
- const memory=a.wallPolicy||(a.wallPolicy={safeStyles:{},blockedStyles:{},shots:0});
- const allStyles=['SMOOTH S-CURVE','WAVE RIDER','SPIKE ZIGZAG','SHOW-OFF LOOP','DOUBLE LOOP','FIGURE EIGHT','WEAVING DETOUR','SLALOM','HOOK TURN','SPIRAL FINISH','TARGET SURROUND','DOUBLE SURROUND','WIDE ARC','REVERSE ARC','TRIPLE WAVE','TIGHT WAVE','CORKSCREW','ORBITAL APPROACH','CRESCENT','DIAMOND SWEEP','TRIANGLE LOOP','HEARTBEAT','RIBBON TWIST','OFFSET SNAKE','BOUNCING ARC','DOUBLE HOOK','WIDE SLALOM','PINBALL','COMET TAIL','HELIX','SIDEWINDER','PULSE ZIGZAG','STRAIGHT SHOT','PARABOLA','V-BOUNCE','RECTANGULAR DETOUR','STAIRCASE','WIDE U-TURN','NEEDLE TURN','DIAGONAL CUT','FLATLINE','TRIANGULAR ROUTE','DOUBLE BACK','S-CORNER','SUSPENSION BRIDGE','HOOKED RETURN','FAN BURST','DOUBLE FAN','WAVE FOLD','CROWN ARC','SPIRAL BRAID','LATTICE','SHARP SWITCHBACK','SINE BURST','CUBIC LOOP','WIDE FIGURE EIGHT','TWIN PARABOLA','NEEDLE SPIRAL','ORBITAL S','WEB FUNCTION'];
- const perStyle=[];
- let checked=0,safeCount=0;
- for(const style of allStyles){
-  let bestForStyle=null,bestLength=Infinity;
-  for(let trial=0;trial<8;trial++){
-   const candidate=equationFor(a,target,style);checked++;
-   if(wallCollisionProgress(candidate)!==null){memory.blockedStyles[style]=(memory.blockedStyles[style]||0)+1;continue;}
-   safeCount++;memory.safeStyles[style]=(memory.safeStyles[style]||0)+1;
-   let length=0;for(let j=1;j<candidate.samples.length;j++)length+=Math.hypot(candidate.samples[j].x-candidate.samples[j-1].x,candidate.samples[j].y-candidate.samples[j-1].y);
-   // Keep the most expressive sample for this style; don't reward straight/short paths.
-   const expressiveness=length+candidate.samples.reduce((sum,p,i)=>i?sum+Math.hypot(p.x-candidate.samples[i-1].x,p.y-candidate.samples[i-1].y):sum,0)*.001;
-   const score=expressiveness+Math.random()*.35;
-   if(score<bestLength){bestLength=score;bestForStyle=candidate;}
-  }
-  if(bestForStyle)perStyle.push({style,eq:bestForStyle});
- }
- memory.shots++;memory.lastChecked=checked;memory.lastSafe=safeCount;
- if(!perStyle.length){return{eq:null,blocked:true,checked,safeCount};}
- // Rotate styles across the whole battle and within each agent. If enough
- // safe styles exist, never reuse one from the recent rotation window.
- const globalRecent=recentBattleStyles.slice(-Math.min(12,Math.max(0,perStyle.length-1)));
- const agentRecent=(a.recentStyles||[]).slice(-Math.min(8,Math.max(0,perStyle.length-1)));
- let choices=perStyle.filter(x=>!globalRecent.includes(x.style)&&!agentRecent.includes(x.style));
- if(!choices.length)choices=perStyle.filter(x=>!agentRecent.includes(x.style));
- if(!choices.length)choices=perStyle;
- // Choose randomly from the least-used eligible styles, so every safe shape
- // gets a real chance instead of the scorer collapsing onto a basic curve.
- const usage=memory.styleUses||{},minimum=Math.min(...choices.map(x=>usage[x.style]||0));
- const leastUsed=choices.filter(x=>(usage[x.style]||0)===minimum);
- const selected=leastUsed[Math.floor(Math.random()*leastUsed.length)];
- const best=selected.eq;
- best.fingerprint=equationFingerprint(best);
- usedEquationFingerprints.add(best.fingerprint);
+ const memory=a.wallPolicy||(a.wallPolicy={cache:{},styleUses:{},shots:0});
+ const pool=memory.cache?.[target.id]||[];
+ const available=pool.filter(item=>item.eq&&wallCollisionProgress(item.eq)===null);
+ if(!available.length)return{eq:null,blocked:true,checked:0,safeCount:0};
+ const globalRecent=recentBattleStyles.slice(-Math.min(12,Math.max(0,available.length-1)));
+ const agentRecent=(a.recentStyles||[]).slice(-Math.min(8,Math.max(0,available.length-1)));
+ let choices=available.filter(item=>!globalRecent.includes(item.style)&&!agentRecent.includes(item.style));
+ if(!choices.length)choices=available.filter(item=>!agentRecent.includes(item.style));
+ if(!choices.length)choices=available;
+ const usage=memory.styleUses||{},minimum=Math.min(...choices.map(item=>usage[item.style]||0));
+ const leastUsed=choices.filter(item=>(usage[item.style]||0)===minimum);
+ const selected=leastUsed[Math.floor(Math.random()*leastUsed.length)],best=selected.eq;
+ memory.shots++;memory.lastChecked=0;memory.lastSafe=available.length;
+ best.fingerprint=equationFingerprint(best);usedEquationFingerprints.add(best.fingerprint);
  memory.lastSafeStyle=selected.style;a.lastSafeStyle=selected.style;
  memory.styleUses=memory.styleUses||{};memory.styleUses[selected.style]=(memory.styleUses[selected.style]||0)+1;
  a.recentStyles=a.recentStyles||[];a.recentStyles.push(selected.style);a.recentStyles=a.recentStyles.slice(-8);
  recentBattleStyles.push(selected.style);recentBattleStyles=recentBattleStyles.slice(-12);
- best.prediction=(best.prediction||'')+' · WALL-SAFE + TARGET-LOCKED · '+checked+' live candidates checked';
- best.fullEquation=(best.fullEquation||'')+'\n\nWALL-AVOIDANCE CHECK\nTested '+checked+' candidates across '+allStyles.length+' distinct styles at the target’s current position. Rejected every wall-crossing candidate. Selected style: '+selected.style+'.';
- return{eq:best,blocked:false,checked,safeCount};
+ best.prediction=(best.prediction||'')+' · PRE-TRAINED WALL-SAFE CACHE · '+available.length+' stored paths';
+ best.fullEquation=(best.fullEquation||'')+'\n\nPRE-TRAINED WALL-SAFE PATH\nThis exact trajectory was generated and collision-checked before the battle began. No path training or candidate search occurs during the battle.';
+ return{eq:best,blocked:false,checked:0,safeCount:available.length};
 }
 function planWallAwareEquation(makeEquation,from,to){
  const base=makeEquation(),dir=to.x>=from.x?1:-1,dx=to.x-from.x,dy=to.y-from.y,len=Math.hypot(dx,dy)||1,tx=dx/len,ty=dy/len,nx=-ty,ny=tx;
@@ -504,7 +497,7 @@ self.onmessage=async e=>{
   llmWorker.postMessage({type:'init'});
  }catch(e){$('llmStatus').textContent='LLM unavailable: '+e.message;$('loadLLM').disabled=false;llmLoading=false;log('Local LLM could not start: '+e.message);}
 }
-function stepCore(){if(winner||!running&&tickBusy)return;if(tickBusy)return;if(projectiles.some(p=>!p.done))return;tickBusy=true;try{let a=null,target=null,started=false;const total=agents.length;for(let offset=0;offset<total;offset++){const idx=(nextIndex+offset)%total,candidate=agents[idx];if(!candidate||!candidate.alive)continue;a=candidate;turn++;agents.forEach(x=>{if(x.cool>0)x.cool--;});target=agents.find(x=>x.id===a.targetId&&x.alive)||(alive(a.team==='blue'?'red':'blue')[0]);if(attack(a,[])){started=true;nextIndex=(idx+1)%total;llmAttackCount++;if(llmWorker&&target&&llmAttackCount%Math.max(1,agents.length*3)===0){const active=projectiles.filter(p=>p.from===a&&!p.done).slice(-1)[0];pendingLLMDialogue={a,target,eq:active?.eq};}break;}log(a.name+' could not find a clear unused line this turn; checking the next living player.');}if(!started){const living=agents.filter(x=>x.alive);if(living.length)nextIndex=(agents.indexOf(living[0])+1)%total;}const b=alive('blue').length,r=alive('red').length;if(!b||!r){winner=b?'BLUE':'RED';running=false;clearInterval(timer);$('start').textContent='▶ Start battle';$('status').textContent='🏆 '+winner+' TEAM WINS';log(winner+' team wins!');}update();draw();}finally{tickBusy=false;}}
+function stepCore(){if(winner||!running&&tickBusy)return;if(tickBusy)return;if(projectiles.some(p=>!p.done))return;tickBusy=true;try{let a=null,target=null,started=false;const total=agents.length,startIndex=nextIndex;for(let offset=0;offset<total;offset++){const idx=(startIndex+offset)%total,candidate=agents[idx];if(!candidate||!candidate.alive)continue;a=candidate;turn++;agents.forEach(x=>{if(x.cool>0)x.cool--;});target=agents.find(x=>x.id===a.targetId&&x.alive)||(alive(a.team==='blue'?'red':'blue')[0]);nextIndex=(idx+1)%total;if(attack(a,[])){started=true;llmAttackCount++;if(llmWorker&&target&&llmAttackCount%Math.max(1,agents.length*3)===0){const active=projectiles.filter(p=>p.from===a&&!p.done).slice(-1)[0];pendingLLMDialogue={a,target,eq:active?.eq};}break;}log(a.name+' could not find a pre-trained clear path; rotation advances to the next player.');}const b=alive('blue').length,r=alive('red').length;if(!b||!r){winner=b?'BLUE':'RED';running=false;clearInterval(timer);$('start').textContent='▶ Start battle';$('status').textContent='🏆 '+winner+' TEAM WINS';log(winner+' team wins!');}update();draw();}finally{tickBusy=false;}}
 function burst(x,y,color,count=18){count=Math.min(count,16);for(let i=0;i<count;i++){const angle=Math.random()*Math.PI*2,speed=1.2+Math.random()*4;particles.push({x,y,vx:Math.cos(angle)*speed,vy:Math.sin(angle)*speed,life:.35+Math.random()*.55,max:.9,color,size:1.5+Math.random()*3});}if(particles.length>180)particles.splice(0,particles.length-180);}
 function resolve(p){if(p.done)return;p.done=true;if(!p.target.alive)return;const contactRadius=(p.target.radius||.62)+.22,contactDistance=Math.hypot(p.eq.point(1).x-p.target.x,p.eq.point(1).y-p.target.y);if(contactDistance>contactRadius){log(p.from.name+'’s line missed '+p.target.name+' — no hit was counted.');return;}if(p.returned){burst(p.target.x,p.target.y,'#ffe28a',34);p.target.hp--;hits++;speak(p.from,'Returned to sender! Your own line found you.');speak(p.target,'That was my own equation coming back?!');log(p.target.name+' was hit by a parried line sent back by '+p.from.name+' · '+p.target.hp+' health left.');shots.push({x:p.target.x,y:p.target.y,kind:'hit',life:32});if(p.target.hp<=0){p.target.alive=false;log(p.target.name+' eliminated by their returned line.');}}else if(p.parried){burst(p.target.x,p.target.y,'#ffc66d',26);dodges++;speak(p.target,'Parried! I rewrote your equation and sent it back toward its sender.');log(p.target.name+' parried '+p.from.name+'’s line.');shots.push({x:p.target.x,y:p.target.y,kind:'dodge',life:28});}else{burst(p.target.x,p.target.y,p.target.color,30);if(p.webber||p.from.personality==='WEBBER')createWeb(p.target,p.from,p.eq);p.target.hp=Math.max(0,p.target.hp-(p.mega?2:1));hits++;speak(p.from,p.mega?'LAST-STAND MEGA HIT! Two health points gone.':'Direct hit! The math checks out.');speak(p.target,'Lucky shot. I am still in this.');log(p.target.name+' was hit · '+p.target.hp+' health left.');shots.push({x:p.target.x,y:p.target.y,kind:'hit',life:32});if(p.target.hp<=0){p.target.alive=false;log(p.target.name+' eliminated.');}}}
 function parryLine(p){
@@ -565,7 +558,7 @@ function draw(){
  for(const q of particles){ctx.globalAlpha=Math.max(0,q.life/q.max);ctx.fillStyle=q.color;ctx.beginPath();ctx.arc(px(q.x),py(q.y),q.size*Math.max(.25,q.life/q.max),0,Math.PI*2);ctx.fill();}ctx.globalAlpha=1;for(const sh of shots){ctx.beginPath();ctx.arc(px(sh.x),py(sh.y),30-sh.life*.6,0,Math.PI*2);ctx.strokeStyle=sh.kind==='hit'?'#777':'#aaa';ctx.globalAlpha=sh.life/28;ctx.lineWidth=2;ctx.stroke();ctx.globalAlpha=1;}
 }
 function frame(now){if(llmLoading){if(now-lastUI>=250){update();lastUI=now;}lastFrame=now;requestAnimationFrame(frame);return;}if(pendingLLMDialogue&&llmWorker&&llmReady&&!llmBusy&&projectiles.length===0){const job=pendingLLMDialogue;pendingLLMDialogue=null;requestLLMDialogue(job.a,job.target,job.eq);}if(!lastFrame)lastFrame=now;const dt=Math.min(.05,(now-lastFrame)/1000);lastFrame=now;if(running){advance(dt);const paintInterval=llmBusy?100:33;if(now-lastPaint>=paintInterval){draw();lastPaint=now;}if(now-lastUI>=160){update();lastUI=now;}}requestAnimationFrame(frame);}
-function reset(){running=false;clearInterval(timer);usedEquationFingerprints.clear();recentBattleStyles=[];turn=hits=dodges=evals=0;nextIndex=0;projectiles=[];webs=[];shots=[];particles=[];logs=[];chats=[];llmQueue=[];llmAttackCount=0;pendingLLMDialogue=null;winner=null;$('chat').innerHTML='';$('equation').textContent='No active line';$('equationBy').textContent='Waiting for first attack';makeAgents();const wallTraining=pretrainWallAvoidance();$('status').textContent='● READY';$('start').textContent='▶ Start battle';log('Wall-avoidance training complete: '+wallTraining.tested+' training equations across '+wallTraining.styles+' styles ('+wallTraining.safeTotal+' clear, '+wallTraining.blockedTotal+' blocked). Each style was tested with eight variations per target. Every attack tests eight fresh candidates per style, rejects wall crossings with a safety margin, and locks its endpoint to the target.');update();draw();}
+function reset(){running=false;clearInterval(timer);usedEquationFingerprints.clear();recentBattleStyles=[];turn=hits=dodges=evals=0;nextIndex=0;projectiles=[];webs=[];shots=[];particles=[];logs=[];chats=[];llmQueue=[];llmAttackCount=0;pendingLLMDialogue=null;winner=null;$('chat').innerHTML='';$('equation').textContent='No active line';$('equationBy').textContent='Waiting for first attack';makeAgents();const wallTraining=pretrainWallAvoidance();$('status').textContent='● READY';$('start').textContent='▶ Start battle';log('Wall-avoidance training complete: '+wallTraining.tested+' paths pre-trained across '+wallTraining.pairs+' shooter-target matchups and '+wallTraining.styles+' styles ('+wallTraining.safeTotal+' safe, '+wallTraining.blockedTotal+' rejected). All safe paths are cached before battle; no candidate generation or training runs during play. Turn rotation advances even when a player has no cached path.');update();draw();}
 function schedule(){clearInterval(timer);timer=setInterval(()=>{if(running&&!tickBusy)stepCore();},Math.max(120,1200/(+$('speed').value)));}
 async function run(){if(winner)reset();running=!running;$('start').disabled=false;$('start').textContent=running?'Ⅱ Pause':'▶ Start battle';$('status').textContent=running?'● BATTLE LIVE':'Ⅱ PAUSED';if(running)schedule();else clearInterval(timer);}
 ['blueList','redList'].forEach(id=>$(id).addEventListener('change',e=>{const el=e.target;if(!el.matches('.typeSelect'))return;const a=agents.find(x=>x.id===el.dataset.agent);if(!a)return;const traits={WEBBER:'spiderweb traps that slow opponents',ULTIMATE:'all roles combined',TRICKSTER:'misdirection',TACTICIAN:'precision',SHOWBOAT:'style',BERSERKER:'pressure',SENTINEL:'defense',GUARDIAN:'unlimited parry',DOTTER:'dotted paths',FREECAST:'no turn wait, no cooldown',SPLITTER:'splits every attack',OVERDRIVE:'faster projectiles',SNIPER:'precise fast trajectories',ECHO:'duplicates each equation',CHAOS:'random target selection'};a.personality=el.value;a.trait=traits[el.value]||'balanced';log(a.name+' is now a '+a.personality+'.');update();}));
